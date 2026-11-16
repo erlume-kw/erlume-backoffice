@@ -63,7 +63,7 @@ export default function LoginPage() {
 								id="email"
 								name="email"
 								type="email"
-								placeholder="admin@erlume.com"
+								placeholder="you@example.com"
 								required
 								disabled={loading}
 							/>
