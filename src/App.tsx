@@ -27,6 +27,7 @@ const CreditCardsPage = lazy(() => import("./pages/CreditCardsPage"));
 const OutfitItemsPage = lazy(() => import("./pages/OutfitItemsPage"));
 const ShippingPage = lazy(() => import("./pages/ShippingPage"));
 const NewsletterPage = lazy(() => import("./pages/NewsletterPage"));
+const PolicyUpdatePage = lazy(() => import("./pages/PolicyUpdatePage"));
 const LogsPage = lazy(() => import("./pages/LogsPage"));
 const QuotesPage = lazy(() => import("./pages/QuotesPage"));
 const EstimatorSubmissionsPage = lazy(() => import("./pages/EstimatorSubmissionsPage"));
@@ -73,6 +74,7 @@ const App = () => (
 							<Route path="/outfititems" element={protect(<OutfitItemsPage />)} />
 							<Route path="/shipping" element={protect(<ShippingPage />)} />
 							<Route path="/newsletter" element={protect(<NewsletterPage />)} />
+							<Route path="/policy-update" element={protect(<PolicyUpdatePage />)} />
 							<Route path="/logs" element={protect(<LogsPage />)} />
 							<Route path="*" element={<NotFound />} />
 						</Routes>

@@ -98,4 +98,6 @@ export const endpoints = {
 	quotes: `${API_BASE_URL}/pricing-tool/quotes`,
 	/** GET /api/estimator-submissions — public website estimator usage log (admin only) */
 	estimatorSubmissions: `${API_BASE_URL}/estimator-submissions`,
+	/** Policy-update announcement — GET /count (recipients), POST / (send) — admin only */
+	policyAnnouncement: `${API_BASE_URL}/policy-announcement`,
 } as const;

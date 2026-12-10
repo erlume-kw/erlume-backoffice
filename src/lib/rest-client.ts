@@ -654,6 +654,18 @@ export const restApi = {
 				`${endpoints.estimatorSubmissions}${buildQuery(params ?? {})}`,
 			),
 	},
+	/** Policy-update announcement — email account holders that a policy changed. Admin only. */
+	policyAnnouncement: {
+		/** Recipient count for the pre-send preview. */
+		getCount: () =>
+			apiRequest<{ success: boolean; count: number }>(`${endpoints.policyAnnouncement}/count`),
+		/** Send to all accounts, or to { testEmail } only for a preview. */
+		send: (payload: { policy: string; noteEn?: string; noteAr?: string; testEmail?: string }) =>
+			apiRequest<{ success: boolean; queued?: number; test?: boolean; sentTo?: string }>(
+				endpoints.policyAnnouncement,
+				{ method: "POST", body: JSON.stringify(payload) },
+			),
+	},
 };
 
 export default restApi;
