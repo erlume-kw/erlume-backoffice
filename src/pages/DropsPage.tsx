@@ -67,6 +67,27 @@ export default function DropsPage() {
 		return () => { cancelled = true; };
 	}, [selectedDrop]);
 
+	// Send yourself a test of this drop's emails ("it's live" + announcement) before going live.
+	const [testEmail, setTestEmail] = useState("");
+	const [testStatus, setTestStatus] = useState<string | null>(null);
+	const [testSending, setTestSending] = useState(false);
+	useEffect(() => { setTestStatus(null); }, [selectedDrop]);
+	const handleSendTest = async () => {
+		if (!selectedDrop) return;
+		const email = testEmail.trim();
+		if (!email.includes("@")) { setTestStatus("Enter a valid email address."); return; }
+		setTestSending(true);
+		setTestStatus(null);
+		try {
+			await restApi.dropsExtra.sendTest(selectedDrop._id, email);
+			setTestStatus(`Test sent to ${email}.`);
+		} catch {
+			setTestStatus("Couldn't send the test. Try again.");
+		} finally {
+			setTestSending(false);
+		}
+	};
+
 	// Activation confirmation dialog. Shows both audiences and (for a single drop)
 	// a checkbox to also announce "a new drop landed" to the whole newsletter list.
 	const [activatePrompt, setActivatePrompt] = useState<
@@ -474,6 +495,31 @@ export default function DropsPage() {
 								<p className="mt-1 text-xs text-muted-foreground">Wishlisted or asked to be notified (deduped).</p>
 							</div>
 						</div>
+
+						{/* Send yourself a test of both drop emails before activating. */}
+						<div className="p-3 bg-muted/30 rounded-lg space-y-2">
+							<Label htmlFor="drop-test-email" className="text-sm">Send a test email</Label>
+							<p className="text-xs text-muted-foreground">
+								Sends both the "It's live" and the "A new drop landed" emails for this drop to one address.
+							</p>
+							<div className="flex gap-2">
+								<Input
+									id="drop-test-email"
+									type="email"
+									placeholder="you@erlume.com.kw"
+									value={testEmail}
+									onChange={(e) => setTestEmail(e.target.value)}
+								/>
+								<Button
+									variant="outline"
+									disabled={testSending}
+									onClick={() => void handleSendTest()}>
+									{testSending ? "Sending…" : "Send test"}
+								</Button>
+							</div>
+							{testStatus && <p className="text-xs text-muted-foreground">{testStatus}</p>}
+						</div>
+
 						<Button
 							variant="outline"
 							className="w-full"

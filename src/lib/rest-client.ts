@@ -566,6 +566,12 @@ export const restApi = {
 				`${endpoints.drops}/${id}/announce-newsletter`,
 				{ method: "POST" },
 			),
+		/** POST /api/drops/:id/test-email — send a test of both drop emails ("it's live" + announcement) to one address. */
+		sendTest: (id: string, testEmail: string) =>
+			apiRequest<{ success: boolean; sentTo: string }>(
+				`${endpoints.drops}/${id}/test-email`,
+				{ method: "POST", body: JSON.stringify({ testEmail }) },
+			),
 		/** DELETE /api/drops/:id?removeItems=true — unlink items then delete drop */
 		delete: (id: string, options?: { removeItems?: boolean }) =>
 			apiRequest<void>(
