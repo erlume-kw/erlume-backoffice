@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AdminLayout } from "@/components/layout/AdminLayout";
 import { PageHeader } from "@/components/layout/PageHeader";
 import { DataTable, Column } from "@/components/common/DataTable";
@@ -20,10 +20,18 @@ import {
 import ImageUploader from "@/components/common/ImageUploader";
 import type { Drop, Item } from "@/types/models";
 import { Zap, Calendar, EyeOff, Users } from "lucide-react";
+import {
+	AlertDialog,
+	AlertDialogAction,
+	AlertDialogCancel,
+	AlertDialogContent,
+	AlertDialogDescription,
+	AlertDialogFooter,
+	AlertDialogTitle,
+} from "@/components/ui/alert-dialog";
 import { restApi } from "@/lib/rest-client";
 import { getEnumOptions, getEnumValues } from "@/lib/enums";
 import { useResourceList } from "@/hooks/use-resource-list";
-import { useNotice } from "@/components/common/NoticeDialog";
 
 export default function DropsPage() {
 	const [search, setSearch] = useState("");
@@ -45,8 +53,6 @@ export default function DropsPage() {
 	const [bulkDropStatus, setBulkDropStatus] = useState("");
 	const [bulkLoading, setBulkLoading] = useState(false);
 
-	const { confirm } = useNotice();
-
 	// How many people get the "it's live" email if the viewed drop goes active
 	// (wishlist + notify-me, deduped). Loaded when a drop is opened in the panel.
 	const [notifyCount, setNotifyCount] = useState<number | null>(null);
@@ -61,25 +67,46 @@ export default function DropsPage() {
 		return () => { cancelled = true; };
 	}, [selectedDrop]);
 
-	// Count people contacted before activating; returns true to proceed.
-	const confirmActivate = async (ids: string[]): Promise<boolean> => {
+	// Activation confirmation dialog. Shows both audiences and (for a single drop)
+	// a checkbox to also announce "a new drop landed" to the whole newsletter list.
+	const [activatePrompt, setActivatePrompt] = useState<
+		{ ids: string[]; interest: number; newsletter: number } | null
+	>(null);
+	const [announceNewsletter, setAnnounceNewsletter] = useState(true);
+	const activateResolver = useRef<((v: { ok: boolean; notify: boolean; ids: string[] }) => void) | null>(null);
+
+	// Gather counts and open the dialog; resolves after the admin chooses.
+	const requestActivate = async (
+		ids: string[],
+	): Promise<{ ok: boolean; notify: boolean; ids: string[] }> => {
 		const activating = ids.filter((id) => drops.find((d) => d._id === id)?.status !== "active");
-		if (!activating.length) return true;
-		let total = 0;
+		if (!activating.length) return { ok: true, notify: false, ids: [] };
+		let interest = 0;
+		let newsletter = 0;
 		for (const id of activating) {
-			try { total += (await restApi.dropsExtra.notifyCount(id)).count ?? 0; } catch { /* count is best-effort */ }
+			try {
+				const r = await restApi.dropsExtra.notifyCount(id);
+				interest += r.count ?? 0;
+				newsletter = r.newsletterCount ?? newsletter;
+			} catch { /* counts are best-effort */ }
 		}
-		const many = activating.length > 1;
-		return confirm({
-			title: many ? `Activate ${activating.length} drops?` : "Activate drop?",
-			message:
-				`Going live will email ${many ? "up to " : ""}~${total} ${total === 1 ? "person" : "people"} ` +
-				`who wishlisted or asked to be notified about ${many ? "these drops'" : "this drop's"} items. ` +
-				`This can't be undone.`,
-			confirmText: "Activate & email",
-			cancelText: "Cancel",
-			destructive: true,
+		// Newsletter announcement is offered only for a single drop, so bulk-activating
+		// several drops never blasts the whole list multiple times.
+		setAnnounceNewsletter(activating.length === 1);
+		setActivatePrompt({ ids: activating, interest, newsletter });
+		return new Promise((resolve) => { activateResolver.current = resolve; });
+	};
+
+	const settleActivate = (ok: boolean) => {
+		const prompt = activatePrompt;
+		const single = prompt?.ids.length === 1;
+		activateResolver.current?.({
+			ok,
+			notify: ok && single && announceNewsletter,
+			ids: prompt?.ids ?? [],
 		});
+		activateResolver.current = null;
+		setActivatePrompt(null);
 	};
 
 	const loadDrops = useCallback(() => restApi.drops.getAll(), []);
@@ -253,7 +280,12 @@ export default function DropsPage() {
 
 	const handleBulkUpdate = async () => {
 		if (!selectedIds.length || !bulkDropStatus) return;
-		if (bulkDropStatus === "active" && !(await confirmActivate(selectedIds))) return;
+		let announceIds: string[] = [];
+		if (bulkDropStatus === "active") {
+			const res = await requestActivate(selectedIds);
+			if (!res.ok) return;
+			if (res.notify) announceIds = res.ids;
+		}
 		setBulkLoading(true);
 		try {
 			await Promise.all(selectedIds.map((id) => {
@@ -261,6 +293,9 @@ export default function DropsPage() {
 				if (!drop) return Promise.resolve();
 				return restApi.drops.update(id, { ...drop, status: bulkDropStatus });
 			}));
+			for (const id of announceIds) {
+				try { await restApi.dropsExtra.announceNewsletter(id); } catch (e) { console.error("Announce failed", e); }
+			}
 			setSelectedIds([]); setShowBulkUpdate(false); setBulkDropStatus("");
 			await reload();
 		} catch (err) { console.error("Bulk update failed", err); }
@@ -290,9 +325,13 @@ export default function DropsPage() {
 			bannerImageUrl: formBannerUrl[0] ?? undefined,
 		};
 
-		// Activating a drop fires the "it's live" email — confirm the audience first.
+		// Activating a drop fires the "it's live" email — confirm the audience first,
+		// and optionally announce to the whole newsletter.
+		let announceAfter = false;
 		if (editingDrop && payload.status === "active" && editingDrop.status !== "active") {
-			if (!(await confirmActivate([editingDrop._id]))) return;
+			const res = await requestActivate([editingDrop._id]);
+			if (!res.ok) return;
+			announceAfter = res.notify;
 		}
 
 		try {
@@ -303,6 +342,10 @@ export default function DropsPage() {
 			} else {
 				const created = (await restApi.drops.create(payload)) as Drop;
 				dropId = created._id;
+			}
+
+			if (announceAfter) {
+				try { await restApi.dropsExtra.announceNewsletter(dropId); } catch (e) { console.error("Announce failed", e); }
 			}
 
 			// Sync items: add new, remove deselected
@@ -610,6 +653,44 @@ export default function DropsPage() {
 					</div>
 				</form>
 			</DetailPanel>
+
+			{/* Activation confirm — audience counts + optional newsletter announcement */}
+			<AlertDialog open={activatePrompt !== null} onOpenChange={(o) => { if (!o) settleActivate(false); }}>
+				<AlertDialogContent className="max-w-md gap-3 p-5">
+					<AlertDialogTitle className="text-base">
+						{activatePrompt && activatePrompt.ids.length > 1
+							? `Activate ${activatePrompt.ids.length} drops?`
+							: "Activate drop?"}
+					</AlertDialogTitle>
+					<AlertDialogDescription className="text-[13px] leading-snug">
+						Going live will email ~{activatePrompt?.interest ?? 0}{" "}
+						{(activatePrompt?.interest ?? 0) === 1 ? "person" : "people"} who wishlisted or asked to be
+						notified about {activatePrompt && activatePrompt.ids.length > 1 ? "these drops'" : "this drop's"}{" "}
+						items (the personalized “It’s live” email). This can’t be undone.
+					</AlertDialogDescription>
+					{activatePrompt?.ids.length === 1 && (
+						<label className="flex items-start gap-2 rounded-md border border-border p-2.5 cursor-pointer">
+							<Checkbox
+								checked={announceNewsletter}
+								onCheckedChange={(v) => setAnnounceNewsletter(v === true)}
+								className="mt-0.5"
+							/>
+							<span className="text-[13px] leading-snug">
+								Also announce to all ~{activatePrompt?.newsletter ?? 0} newsletter subscribers (the general
+								“a new drop just landed” email).
+							</span>
+						</label>
+					)}
+					<AlertDialogFooter className="flex-row justify-end gap-2 sm:space-x-0">
+						<AlertDialogCancel className="mt-0 h-8 px-4 text-sm" onClick={() => settleActivate(false)}>
+							Cancel
+						</AlertDialogCancel>
+						<AlertDialogAction className="h-8 px-4 text-sm" onClick={() => settleActivate(true)}>
+							Activate &amp; email
+						</AlertDialogAction>
+					</AlertDialogFooter>
+				</AlertDialogContent>
+			</AlertDialog>
 		</AdminLayout>
 	);
 }

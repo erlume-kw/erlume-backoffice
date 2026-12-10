@@ -554,9 +554,18 @@ export const restApi = {
 			apiRequest(`${endpoints.drops}/${id}/items/${itemId}`, {
 				method: "DELETE",
 			}),
-		/** GET /api/drops/:id/notify-count — people emailed if this drop goes live (wishlist + notify-me, deduped). */
+		/** GET /api/drops/:id/notify-count — count (personalized "it's live": wishlist + notify-me, deduped)
+		 *  and newsletterCount (general announcement: all active subscribers). */
 		notifyCount: (id: string) =>
-			apiRequest<{ success: boolean; count: number }>(`${endpoints.drops}/${id}/notify-count`),
+			apiRequest<{ success: boolean; count: number; newsletterCount: number }>(
+				`${endpoints.drops}/${id}/notify-count`,
+			),
+		/** POST /api/drops/:id/announce-newsletter — "a new drop landed" to the whole newsletter list. */
+		announceNewsletter: (id: string) =>
+			apiRequest<{ success: boolean; queued: number }>(
+				`${endpoints.drops}/${id}/announce-newsletter`,
+				{ method: "POST" },
+			),
 		/** DELETE /api/drops/:id?removeItems=true — unlink items then delete drop */
 		delete: (id: string, options?: { removeItems?: boolean }) =>
 			apiRequest<void>(
