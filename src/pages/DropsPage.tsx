@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { AdminLayout } from "@/components/layout/AdminLayout";
 import { PageHeader } from "@/components/layout/PageHeader";
 import { DataTable, Column } from "@/components/common/DataTable";
@@ -19,10 +19,11 @@ import {
 } from "@/components/ui/select";
 import ImageUploader from "@/components/common/ImageUploader";
 import type { Drop, Item } from "@/types/models";
-import { Zap, Calendar, EyeOff } from "lucide-react";
+import { Zap, Calendar, EyeOff, Users } from "lucide-react";
 import { restApi } from "@/lib/rest-client";
 import { getEnumOptions, getEnumValues } from "@/lib/enums";
 import { useResourceList } from "@/hooks/use-resource-list";
+import { useNotice } from "@/components/common/NoticeDialog";
 
 export default function DropsPage() {
 	const [search, setSearch] = useState("");
@@ -43,6 +44,43 @@ export default function DropsPage() {
 	const [showBulkUpdate, setShowBulkUpdate] = useState(false);
 	const [bulkDropStatus, setBulkDropStatus] = useState("");
 	const [bulkLoading, setBulkLoading] = useState(false);
+
+	const { confirm } = useNotice();
+
+	// How many people get the "it's live" email if the viewed drop goes active
+	// (wishlist + notify-me, deduped). Loaded when a drop is opened in the panel.
+	const [notifyCount, setNotifyCount] = useState<number | null>(null);
+	useEffect(() => {
+		if (!selectedDrop) return;
+		setNotifyCount(null);
+		let cancelled = false;
+		restApi.dropsExtra
+			.notifyCount(selectedDrop._id)
+			.then((r) => { if (!cancelled) setNotifyCount(r.count ?? 0); })
+			.catch(() => { if (!cancelled) setNotifyCount(null); });
+		return () => { cancelled = true; };
+	}, [selectedDrop]);
+
+	// Count people contacted before activating; returns true to proceed.
+	const confirmActivate = async (ids: string[]): Promise<boolean> => {
+		const activating = ids.filter((id) => drops.find((d) => d._id === id)?.status !== "active");
+		if (!activating.length) return true;
+		let total = 0;
+		for (const id of activating) {
+			try { total += (await restApi.dropsExtra.notifyCount(id)).count ?? 0; } catch { /* count is best-effort */ }
+		}
+		const many = activating.length > 1;
+		return confirm({
+			title: many ? `Activate ${activating.length} drops?` : "Activate drop?",
+			message:
+				`Going live will email ${many ? "up to " : ""}~${total} ${total === 1 ? "person" : "people"} ` +
+				`who wishlisted or asked to be notified about ${many ? "these drops'" : "this drop's"} items. ` +
+				`This can't be undone.`,
+			confirmText: "Activate & email",
+			cancelText: "Cancel",
+			destructive: true,
+		});
+	};
 
 	const loadDrops = useCallback(() => restApi.drops.getAll(), []);
 	const loadDropStatus = useCallback(() => restApi.enums.getByCategory("dropStatus"), []);
@@ -215,6 +253,7 @@ export default function DropsPage() {
 
 	const handleBulkUpdate = async () => {
 		if (!selectedIds.length || !bulkDropStatus) return;
+		if (bulkDropStatus === "active" && !(await confirmActivate(selectedIds))) return;
 		setBulkLoading(true);
 		try {
 			await Promise.all(selectedIds.map((id) => {
@@ -250,6 +289,11 @@ export default function DropsPage() {
 			status: String(formData.get("status") || "upcoming"),
 			bannerImageUrl: formBannerUrl[0] ?? undefined,
 		};
+
+		// Activating a drop fires the "it's live" email — confirm the audience first.
+		if (editingDrop && payload.status === "active" && editingDrop.status !== "active") {
+			if (!(await confirmActivate([editingDrop._id]))) return;
+		}
 
 		try {
 			let dropId: string;
@@ -373,6 +417,18 @@ export default function DropsPage() {
 								<p className="font-medium">
 									{new Date(selectedDrop.releaseDate).toLocaleDateString()}
 								</p>
+							</div>
+							<div className="p-3 bg-muted/30 rounded-lg col-span-2">
+								<div className="flex items-center gap-2 mb-1">
+									<Users className="h-4 w-4 text-muted-foreground" />
+									<span className="text-sm text-muted-foreground">
+										{selectedDrop.status === "active" ? "Contacted when it went live" : "Will be emailed when live"}
+									</span>
+								</div>
+								<p className="font-medium">
+									{notifyCount === null ? "…" : `~${notifyCount.toLocaleString()} ${notifyCount === 1 ? "person" : "people"}`}
+								</p>
+								<p className="mt-1 text-xs text-muted-foreground">Wishlisted or asked to be notified (deduped).</p>
 							</div>
 						</div>
 						<Button

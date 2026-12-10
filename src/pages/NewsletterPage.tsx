@@ -38,6 +38,13 @@ export default function NewsletterPage() {
 		);
 	}, [subscribers, search]);
 
+	// The mailable audience: active subscribers only, ignoring search/filter — the
+	// headline "how many people a newsletter reaches".
+	const activeCount = useMemo(
+		() => (Array.isArray(subscribers) ? subscribers.filter((s) => s.isActive).length : 0),
+		[subscribers],
+	);
+
 	const handleExport = () => {
 		const list = Array.isArray(subscribers) ? subscribers : [];
 		const active = includeInactive ? list : list.filter((s) => s.isActive);
@@ -101,7 +108,7 @@ export default function NewsletterPage() {
 		<AdminLayout>
 			<PageHeader
 				title="Newsletter"
-				description="Manage email subscribers"
+				description={`${activeCount.toLocaleString()} active subscriber${activeCount !== 1 ? "s" : ""} (the audience a newsletter reaches)`}
 				searchValue={search}
 				onSearchChange={setSearch}
 				searchPlaceholder="Search emails..."

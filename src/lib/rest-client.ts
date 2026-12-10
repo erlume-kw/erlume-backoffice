@@ -554,6 +554,9 @@ export const restApi = {
 			apiRequest(`${endpoints.drops}/${id}/items/${itemId}`, {
 				method: "DELETE",
 			}),
+		/** GET /api/drops/:id/notify-count — people emailed if this drop goes live (wishlist + notify-me, deduped). */
+		notifyCount: (id: string) =>
+			apiRequest<{ success: boolean; count: number }>(`${endpoints.drops}/${id}/notify-count`),
 		/** DELETE /api/drops/:id?removeItems=true — unlink items then delete drop */
 		delete: (id: string, options?: { removeItems?: boolean }) =>
 			apiRequest<void>(
