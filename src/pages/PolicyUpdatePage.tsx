@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { AdminLayout } from "@/components/layout/AdminLayout";
 import { PageHeader } from "@/components/layout/PageHeader";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -6,6 +6,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
+import { Checkbox } from "@/components/ui/checkbox";
 import {
 	Select,
 	SelectContent,
@@ -13,7 +14,7 @@ import {
 	SelectTrigger,
 	SelectValue,
 } from "@/components/ui/select";
-import { ShieldCheck, Send, Mail, Users } from "lucide-react";
+import { ShieldCheck, Send, Mail, Users, ListChecks } from "lucide-react";
 import { restApi } from "@/lib/rest-client";
 import { useNotice } from "@/components/common/NoticeDialog";
 
@@ -27,6 +28,8 @@ const POLICIES = [
 	{ value: "all", label: "All policies" },
 ] as const;
 
+type Recipient = { email: string; roles: string[]; newsletter: boolean };
+
 export default function PolicyUpdatePage() {
 	const { confirm, notify } = useNotice();
 
@@ -37,6 +40,12 @@ export default function PolicyUpdatePage() {
 
 	const [count, setCount] = useState<number | null>(null);
 	const [sending, setSending] = useState(false);
+
+	// Recipient picker: the full account-holder list, the current selection
+	// (by email), and a search filter for the individual list.
+	const [recipients, setRecipients] = useState<Recipient[]>([]);
+	const [selected, setSelected] = useState<Set<string>>(new Set());
+	const [recipientSearch, setRecipientSearch] = useState("");
 
 	const policyLabel = POLICIES.find((p) => p.value === policy)?.label ?? policy;
 
@@ -50,9 +59,61 @@ export default function PolicyUpdatePage() {
 		}
 	}, []);
 
+	const loadRecipients = useCallback(async () => {
+		try {
+			const res = await restApi.policyAnnouncement.getRecipients();
+			setRecipients(res.recipients ?? []);
+		} catch (err) {
+			console.error("Failed to load recipients", err);
+			setRecipients([]);
+		}
+	}, []);
+
 	useEffect(() => {
 		void loadCount();
-	}, [loadCount]);
+		void loadRecipients();
+	}, [loadCount, loadRecipients]);
+
+	// Segment → the set of member emails it covers.
+	const segments = useMemo(() => {
+		const isSeller = (r: Recipient) => r.roles.includes("seller");
+		return {
+			all: recipients.map((r) => r.email),
+			sellers: recipients.filter(isSeller).map((r) => r.email),
+			buyers: recipients.filter((r) => !isSeller(r)).map((r) => r.email),
+			newsletter: recipients.filter((r) => r.newsletter).map((r) => r.email),
+		};
+	}, [recipients]);
+
+	const segmentFullySelected = (members: string[]) =>
+		members.length > 0 && members.every((e) => selected.has(e));
+
+	const toggleSegment = (members: string[]) => {
+		setSelected((prev) => {
+			const next = new Set(prev);
+			if (members.length > 0 && members.every((e) => next.has(e))) {
+				for (const e of members) next.delete(e);
+			} else {
+				for (const e of members) next.add(e);
+			}
+			return next;
+		});
+	};
+
+	const toggleOne = (email: string, on: boolean) => {
+		setSelected((prev) => {
+			const next = new Set(prev);
+			if (on) next.add(email);
+			else next.delete(email);
+			return next;
+		});
+	};
+
+	const filteredRecipients = useMemo(() => {
+		const q = recipientSearch.trim().toLowerCase();
+		if (!q) return recipients;
+		return recipients.filter((r) => r.email.toLowerCase().includes(q));
+	}, [recipients, recipientSearch]);
 
 	const payload = () => ({
 		policy,
@@ -106,12 +167,55 @@ export default function PolicyUpdatePage() {
 		}
 	};
 
+	const handleSendSelected = async () => {
+		const emails = [...selected];
+		if (!emails.length) {
+			notify({ title: "No recipients picked", message: "Choose at least one segment or address first." });
+			return;
+		}
+		const n = emails.length;
+		const ok = await confirm({
+			title: `Send to ${n} selected recipient${n === 1 ? "" : "s"}?`,
+			message:
+				`This will email ${n} ${n === 1 ? "person" : "people"} that the ${policyLabel} ` +
+				`${policy === "all" ? "have" : "has"} been updated. This can’t be undone.`,
+			confirmText: `Send to ${n}`,
+			cancelText: "Cancel",
+			destructive: true,
+		});
+		if (!ok) return;
+
+		setSending(true);
+		try {
+			const res = await restApi.policyAnnouncement.send({ ...payload(), emails });
+			notify({
+				title: "Announcement sent",
+				message: `Queued the “${policyLabel}” update for ${res.queued ?? n} recipient(s). Delivery runs in the background.`,
+			});
+		} catch (err) {
+			console.error("Selected send failed", err);
+			notify({ title: "Send failed", message: "Could not start the announcement. Check the console and try again." });
+		} finally {
+			setSending(false);
+		}
+	};
+
+	const segmentDefs: Array<{ key: keyof typeof segments; label: string }> = [
+		{ key: "all", label: "All account holders" },
+		{ key: "sellers", label: "Sellers" },
+		{ key: "buyers", label: "Buyers" },
+		{ key: "newsletter", label: "Newsletter subscribers" },
+	];
+
 	return (
 		<AdminLayout>
 			<PageHeader
 				title="Policy Update"
 				description="Email account holders that a policy has changed"
-				onRefresh={() => void loadCount()}
+				onRefresh={() => {
+					void loadCount();
+					void loadRecipients();
+				}}
 			/>
 			<div className="mx-auto w-full max-w-2xl p-4 sm:p-6 space-y-4">
 				{/* Recipients */}
@@ -182,34 +286,140 @@ export default function PolicyUpdatePage() {
 					</CardContent>
 				</Card>
 
-				{/* Test + send */}
+				{/* Test */}
 				<Card>
 					<CardHeader>
 						<CardTitle className="flex items-center gap-2 text-base">
-							<Mail className="h-4 w-4 text-primary" /> Preview &amp; send
+							<Mail className="h-4 w-4 text-primary" /> Preview
 						</CardTitle>
-						<CardDescription>Send yourself a test first, then send to everyone.</CardDescription>
+						<CardDescription>Send yourself a test first to check how it looks.</CardDescription>
 					</CardHeader>
-					<CardContent className="space-y-4">
-						<div className="space-y-1.5">
-							<Label htmlFor="testEmail">Test address</Label>
-							<div className="flex gap-2">
-								<Input
-									id="testEmail"
-									type="email"
-									value={testEmail}
-									onChange={(e) => setTestEmail(e.target.value)}
-									placeholder="you@erlume.com.kw"
-								/>
-								<Button variant="outline" onClick={() => void handleSendTest()} disabled={sending}>
-									Send test
-								</Button>
-							</div>
+					<CardContent className="space-y-1.5">
+						<Label htmlFor="testEmail">Test address</Label>
+						<div className="flex gap-2">
+							<Input
+								id="testEmail"
+								type="email"
+								value={testEmail}
+								onChange={(e) => setTestEmail(e.target.value)}
+								placeholder="you@erlume.com.kw"
+							/>
+							<Button variant="outline" onClick={() => void handleSendTest()} disabled={sending}>
+								Send test
+							</Button>
 						</div>
+					</CardContent>
+				</Card>
 
+				{/* Send to everyone */}
+				<Card>
+					<CardHeader>
+						<CardTitle className="flex items-center gap-2 text-base">
+							<Send className="h-4 w-4 text-primary" /> Send to everyone
+						</CardTitle>
+						<CardDescription>
+							Email every account holder at once. Use the picker below instead if you only want a subset.
+						</CardDescription>
+					</CardHeader>
+					<CardContent>
 						<Button className="w-full" onClick={() => void handleSendAll()} disabled={sending}>
 							<Send className="mr-2 h-4 w-4" />
 							{sending ? "Working…" : `Send to all${count !== null ? ` (~${count.toLocaleString()})` : ""}`}
+						</Button>
+					</CardContent>
+				</Card>
+
+				{/* Choose recipients */}
+				<Card>
+					<CardHeader>
+						<CardTitle className="flex items-center gap-2 text-base">
+							<ListChecks className="h-4 w-4 text-primary" /> Choose recipients
+						</CardTitle>
+						<CardDescription>
+							Tick a segment to select everyone in it, or pick individual addresses. Then send to just
+							the people you selected.
+						</CardDescription>
+					</CardHeader>
+					<CardContent className="space-y-4">
+						{/* Segments */}
+						<div className="grid grid-cols-2 gap-2">
+							{segmentDefs.map(({ key, label }) => {
+								const members = segments[key];
+								return (
+									<label
+										key={key}
+										className="flex items-center gap-2 rounded-md border border-border p-2.5 cursor-pointer text-sm">
+										<Checkbox
+											checked={segmentFullySelected(members)}
+											onCheckedChange={() => toggleSegment(members)}
+											disabled={members.length === 0}
+										/>
+										<span className="flex-1">{label}</span>
+										<span className="text-xs text-muted-foreground">{members.length}</span>
+									</label>
+								);
+							})}
+						</div>
+
+						{/* Individual list */}
+						<div className="space-y-2">
+							<div className="flex items-center justify-between">
+								<Label className="text-sm">Individual addresses</Label>
+								<span className="text-xs text-muted-foreground">{selected.size} selected</span>
+							</div>
+							<Input
+								value={recipientSearch}
+								onChange={(e) => setRecipientSearch(e.target.value)}
+								placeholder="Search by email…"
+							/>
+							<div className="border border-input rounded-md p-3 max-h-64 overflow-y-auto space-y-1.5">
+								{recipients.length === 0 && (
+									<p className="text-sm text-muted-foreground">No account holders loaded.</p>
+								)}
+								{recipients.length > 0 && filteredRecipients.length === 0 && (
+									<p className="text-sm text-muted-foreground">No addresses match your search.</p>
+								)}
+								{filteredRecipients.slice(0, 500).map((r) => (
+									<label
+										key={r.email}
+										className="flex items-center gap-3 text-sm text-foreground cursor-pointer">
+										<Checkbox
+											checked={selected.has(r.email)}
+											onCheckedChange={(v) => toggleOne(r.email, v === true)}
+										/>
+										<span className="truncate">{r.email}</span>
+										{r.roles.includes("seller") && (
+											<span className="ml-auto shrink-0 rounded bg-muted px-1.5 py-0.5 text-[10px] uppercase tracking-wide text-muted-foreground">
+												Seller
+											</span>
+										)}
+									</label>
+								))}
+								{filteredRecipients.length > 500 && (
+									<p className="pt-1 text-xs text-muted-foreground">
+										Showing first 500 of {filteredRecipients.length.toLocaleString()}. Search to narrow
+										down.
+									</p>
+								)}
+							</div>
+							{selected.size > 0 && (
+								<Button
+									variant="ghost"
+									size="sm"
+									className="h-7 px-2 text-xs"
+									onClick={() => setSelected(new Set())}>
+									Clear selection
+								</Button>
+							)}
+						</div>
+
+						<Button
+							className="w-full"
+							variant="secondary"
+							onClick={() => void handleSendSelected()}
+							disabled={sending || selected.size === 0}>
+							<Send className="mr-2 h-4 w-4" />
+							{sending ? "Working…" : `Send to selected (${selected.size})`}
 						</Button>
 					</CardContent>
 				</Card>

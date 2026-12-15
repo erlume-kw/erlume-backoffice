@@ -32,8 +32,10 @@ import {
 import { restApi } from "@/lib/rest-client";
 import { getEnumOptions, getEnumValues } from "@/lib/enums";
 import { useResourceList } from "@/hooks/use-resource-list";
+import { useNotice } from "@/components/common/NoticeDialog";
 
 export default function DropsPage() {
+	const { confirm, notify } = useNotice();
 	const [search, setSearch] = useState("");
 	const [selectedDrop, setSelectedDrop] = useState<Drop | null>(null);
 	const [showForm, setShowForm] = useState(false);
@@ -85,6 +87,105 @@ export default function DropsPage() {
 			setTestStatus("Couldn't send the test. Try again.");
 		} finally {
 			setTestSending(false);
+		}
+	};
+
+	// Standalone "announce to newsletter" for the viewed drop: either the whole
+	// active subscriber list, or a picked subset. Separate from activation, so an
+	// admin can re-announce or target a subset at any time.
+	const [subscribers, setSubscribers] = useState<string[]>([]);
+	const [subSelected, setSubSelected] = useState<Set<string>>(new Set());
+	const [subSearch, setSubSearch] = useState("");
+	const [announcing, setAnnouncing] = useState(false);
+	useEffect(() => {
+		if (!selectedDrop) return;
+		setSubSelected(new Set());
+		setSubSearch("");
+		let cancelled = false;
+		restApi.newsletter
+			.getAll()
+			.then((list) => {
+				if (cancelled) return;
+				const emails = (list ?? [])
+					.map((s) => (s?.email ?? "").trim())
+					.filter((e) => e.includes("@"));
+				setSubscribers([...new Set(emails)]);
+			})
+			.catch(() => { if (!cancelled) setSubscribers([]); });
+		return () => { cancelled = true; };
+	}, [selectedDrop]);
+
+	const filteredSubscribers = useMemo(() => {
+		const q = subSearch.trim().toLowerCase();
+		if (!q) return subscribers;
+		return subscribers.filter((e) => e.toLowerCase().includes(q));
+	}, [subscribers, subSearch]);
+
+	const toggleSubscriber = (email: string, on: boolean) => {
+		setSubSelected((prev) => {
+			const next = new Set(prev);
+			if (on) next.add(email);
+			else next.delete(email);
+			return next;
+		});
+	};
+
+	const handleAnnounceAll = async () => {
+		if (!selectedDrop) return;
+		const n = subscribers.length;
+		const ok = await confirm({
+			title: "Announce to all subscribers?",
+			message:
+				`Email ~${n} newsletter subscriber(s) that “${selectedDrop.name}” just landed. ` +
+				`Anyone already getting the personalized “it’s live” email is skipped. This can’t be undone.`,
+			confirmText: "Announce to all",
+			cancelText: "Cancel",
+			destructive: true,
+		});
+		if (!ok) return;
+		setAnnouncing(true);
+		try {
+			const res = await restApi.dropsExtra.announceNewsletter(selectedDrop._id);
+			notify({
+				title: "Announcement queued",
+				message: `Queued for ${res.queued ?? n} subscriber(s). Delivery runs in the background.`,
+			});
+		} catch (err) {
+			console.error("Announce failed", err);
+			notify({ title: "Send failed", message: "Could not start the announcement. Try again." });
+		} finally {
+			setAnnouncing(false);
+		}
+	};
+
+	const handleAnnounceSelected = async () => {
+		if (!selectedDrop) return;
+		const emails = [...subSelected];
+		if (!emails.length) {
+			notify({ title: "No subscribers picked", message: "Choose at least one address first." });
+			return;
+		}
+		const n = emails.length;
+		const ok = await confirm({
+			title: `Announce to ${n} selected?`,
+			message: `Email ${n} subscriber(s) that “${selectedDrop.name}” just landed. This can’t be undone.`,
+			confirmText: `Announce to ${n}`,
+			cancelText: "Cancel",
+			destructive: true,
+		});
+		if (!ok) return;
+		setAnnouncing(true);
+		try {
+			const res = await restApi.dropsExtra.announceNewsletter(selectedDrop._id, emails);
+			notify({
+				title: "Announcement queued",
+				message: `Queued for ${res.queued ?? n} subscriber(s). Delivery runs in the background.`,
+			});
+		} catch (err) {
+			console.error("Announce failed", err);
+			notify({ title: "Send failed", message: "Could not start the announcement. Try again." });
+		} finally {
+			setAnnouncing(false);
 		}
 	};
 
@@ -518,6 +619,69 @@ export default function DropsPage() {
 								</Button>
 							</div>
 							{testStatus && <p className="text-xs text-muted-foreground">{testStatus}</p>}
+						</div>
+
+						{/* Announce "a new drop landed" to the newsletter — all subscribers or a picked subset. */}
+						<div className="p-3 bg-muted/30 rounded-lg space-y-3">
+							<div>
+								<Label className="text-sm">Announce to newsletter</Label>
+								<p className="text-xs text-muted-foreground">
+									Sends the general “a new drop just landed” email. Send to everyone, or pick a subset.
+								</p>
+							</div>
+
+							<Button
+								variant="outline"
+								className="w-full"
+								disabled={announcing}
+								onClick={() => void handleAnnounceAll()}>
+								{announcing
+									? "Working…"
+									: `Announce to all${subscribers.length ? ` (~${subscribers.length.toLocaleString()})` : ""}`}
+							</Button>
+
+							<div className="space-y-2">
+								<div className="flex items-center justify-between">
+									<Label className="text-sm">Choose subscribers</Label>
+									<span className="text-xs text-muted-foreground">{subSelected.size} selected</span>
+								</div>
+								<Input
+									value={subSearch}
+									onChange={(e) => setSubSearch(e.target.value)}
+									placeholder="Search by email…"
+								/>
+								<div className="border border-input rounded-md p-3 max-h-56 overflow-y-auto space-y-1.5 bg-background">
+									{subscribers.length === 0 && (
+										<p className="text-sm text-muted-foreground">No active subscribers.</p>
+									)}
+									{subscribers.length > 0 && filteredSubscribers.length === 0 && (
+										<p className="text-sm text-muted-foreground">No addresses match your search.</p>
+									)}
+									{filteredSubscribers.slice(0, 500).map((email) => (
+										<label
+											key={email}
+											className="flex items-center gap-3 text-sm text-foreground cursor-pointer">
+											<Checkbox
+												checked={subSelected.has(email)}
+												onCheckedChange={(v) => toggleSubscriber(email, v === true)}
+											/>
+											<span className="truncate">{email}</span>
+										</label>
+									))}
+									{filteredSubscribers.length > 500 && (
+										<p className="pt-1 text-xs text-muted-foreground">
+											Showing first 500 of {filteredSubscribers.length.toLocaleString()}. Search to narrow down.
+										</p>
+									)}
+								</div>
+								<Button
+									variant="secondary"
+									className="w-full"
+									disabled={announcing || subSelected.size === 0}
+									onClick={() => void handleAnnounceSelected()}>
+									{announcing ? "Working…" : `Announce to selected (${subSelected.size})`}
+								</Button>
+							</div>
 						</div>
 
 						<Button

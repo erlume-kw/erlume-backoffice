@@ -560,11 +560,16 @@ export const restApi = {
 			apiRequest<{ success: boolean; count: number; newsletterCount: number }>(
 				`${endpoints.drops}/${id}/notify-count`,
 			),
-		/** POST /api/drops/:id/announce-newsletter — "a new drop landed" to the whole newsletter list. */
-		announceNewsletter: (id: string) =>
+		/** POST /api/drops/:id/announce-newsletter — "a new drop landed". With no
+		 *  emails, goes to the whole active newsletter list (minus anyone getting the
+		 *  personalized "it's live"). With emails, goes to exactly those addresses. */
+		announceNewsletter: (id: string, emails?: string[]) =>
 			apiRequest<{ success: boolean; queued: number }>(
 				`${endpoints.drops}/${id}/announce-newsletter`,
-				{ method: "POST" },
+				{
+					method: "POST",
+					...(emails && emails.length ? { body: JSON.stringify({ emails }) } : {}),
+				},
 			),
 		/** POST /api/drops/:id/test-email — send a test of both drop emails ("it's live" + announcement) to one address. */
 		sendTest: (id: string, testEmail: string) =>
@@ -677,8 +682,21 @@ export const restApi = {
 		/** Recipient count for the pre-send preview. */
 		getCount: () =>
 			apiRequest<{ success: boolean; count: number }>(`${endpoints.policyAnnouncement}/count`),
-		/** Send to all accounts, or to { testEmail } only for a preview. */
-		send: (payload: { policy: string; noteEn?: string; noteAr?: string; testEmail?: string }) =>
+		/** Full account-holder list for the recipient picker (email + roles + newsletter flag). */
+		getRecipients: () =>
+			apiRequest<{
+				success: boolean;
+				recipients: Array<{ email: string; roles: string[]; newsletter: boolean }>;
+				count: number;
+			}>(`${endpoints.policyAnnouncement}/recipients`),
+		/** Send to all accounts, to a picked { emails } list, or to { testEmail } only. */
+		send: (payload: {
+			policy: string;
+			noteEn?: string;
+			noteAr?: string;
+			testEmail?: string;
+			emails?: string[];
+		}) =>
 			apiRequest<{ success: boolean; queued?: number; test?: boolean; sentTo?: string }>(
 				endpoints.policyAnnouncement,
 				{ method: "POST", body: JSON.stringify(payload) },
