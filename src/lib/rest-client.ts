@@ -686,7 +686,7 @@ export const restApi = {
 		getRecipients: () =>
 			apiRequest<{
 				success: boolean;
-				recipients: Array<{ email: string; roles: string[]; newsletter: boolean }>;
+				recipients: Array<{ email: string; roles: string[]; newsletter: boolean; joined: string | null }>;
 				count: number;
 			}>(`${endpoints.policyAnnouncement}/recipients`),
 		/** Send to all accounts, to a picked { emails } list, or to { testEmail } only. */

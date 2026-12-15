@@ -28,7 +28,7 @@ const POLICIES = [
 	{ value: "all", label: "All policies" },
 ] as const;
 
-type Recipient = { email: string; roles: string[]; newsletter: boolean };
+type Recipient = { email: string; roles: string[]; newsletter: boolean; joined: string | null };
 
 export default function PolicyUpdatePage() {
 	const { confirm, notify } = useNotice();
@@ -46,6 +46,9 @@ export default function PolicyUpdatePage() {
 	const [recipients, setRecipients] = useState<Recipient[]>([]);
 	const [selected, setSelected] = useState<Set<string>>(new Set());
 	const [recipientSearch, setRecipientSearch] = useState("");
+	// "Joined" filter: inclusive month range as "YYYY-MM" strings ("" = open end).
+	const [joinedFrom, setJoinedFrom] = useState("");
+	const [joinedTo, setJoinedTo] = useState("");
 
 	const policyLabel = POLICIES.find((p) => p.value === policy)?.label ?? policy;
 
@@ -74,16 +77,35 @@ export default function PolicyUpdatePage() {
 		void loadRecipients();
 	}, [loadCount, loadRecipients]);
 
-	// Segment → the set of member emails it covers.
+	// Does a recipient fall inside the selected "joined" month range? Accounts with
+	// an unknown join date (null) are excluded as soon as any bound is set, since we
+	// can't confirm they belong in the range.
+	const passesJoined = useCallback(
+		(r: Recipient) => {
+			if (!joinedFrom && !joinedTo) return true;
+			if (!r.joined) return false;
+			const ym = r.joined.slice(0, 7); // "YYYY-MM"
+			if (joinedFrom && ym < joinedFrom) return false;
+			if (joinedTo && ym > joinedTo) return false;
+			return true;
+		},
+		[joinedFrom, joinedTo],
+	);
+
+	// Recipients within the joined range. Everything below (segments, individual
+	// list, "select all") operates on this set, so the date filter scopes selection.
+	const dateFiltered = useMemo(() => recipients.filter(passesJoined), [recipients, passesJoined]);
+
+	// Segment → the set of member emails it covers (within the joined range).
 	const segments = useMemo(() => {
 		const isSeller = (r: Recipient) => r.roles.includes("seller");
 		return {
-			all: recipients.map((r) => r.email),
-			sellers: recipients.filter(isSeller).map((r) => r.email),
-			buyers: recipients.filter((r) => !isSeller(r)).map((r) => r.email),
-			newsletter: recipients.filter((r) => r.newsletter).map((r) => r.email),
+			all: dateFiltered.map((r) => r.email),
+			sellers: dateFiltered.filter(isSeller).map((r) => r.email),
+			buyers: dateFiltered.filter((r) => !isSeller(r)).map((r) => r.email),
+			newsletter: dateFiltered.filter((r) => r.newsletter).map((r) => r.email),
 		};
-	}, [recipients]);
+	}, [dateFiltered]);
 
 	const segmentFullySelected = (members: string[]) =>
 		members.length > 0 && members.every((e) => selected.has(e));
@@ -111,9 +133,9 @@ export default function PolicyUpdatePage() {
 
 	const filteredRecipients = useMemo(() => {
 		const q = recipientSearch.trim().toLowerCase();
-		if (!q) return recipients;
-		return recipients.filter((r) => r.email.toLowerCase().includes(q));
-	}, [recipients, recipientSearch]);
+		if (!q) return dateFiltered;
+		return dateFiltered.filter((r) => r.email.toLowerCase().includes(q));
+	}, [dateFiltered, recipientSearch]);
 
 	const payload = () => ({
 		policy,
@@ -341,6 +363,52 @@ export default function PolicyUpdatePage() {
 						</CardDescription>
 					</CardHeader>
 					<CardContent className="space-y-4">
+						{/* Joined filter */}
+						<div className="space-y-2 rounded-md border border-border p-3">
+							<div className="flex items-center justify-between">
+								<Label className="text-sm">Joined between</Label>
+								{(joinedFrom || joinedTo) && (
+									<span className="text-xs text-muted-foreground">
+										{dateFiltered.length.toLocaleString()} of {recipients.length.toLocaleString()} match
+									</span>
+								)}
+							</div>
+							<div className="flex items-center gap-2">
+								<Input
+									type="month"
+									value={joinedFrom}
+									max={joinedTo || undefined}
+									onChange={(e) => setJoinedFrom(e.target.value)}
+									aria-label="Joined from month"
+								/>
+								<span className="text-muted-foreground text-sm">to</span>
+								<Input
+									type="month"
+									value={joinedTo}
+									min={joinedFrom || undefined}
+									onChange={(e) => setJoinedTo(e.target.value)}
+									aria-label="Joined to month"
+								/>
+							</div>
+							<p className="text-xs text-muted-foreground">
+								Leave a side empty for an open end. Narrows the segments and list below — e.g. set a recent
+								month to reach only newer account holders. Accounts with no recorded join date are excluded
+								once a range is set.
+							</p>
+							{(joinedFrom || joinedTo) && (
+								<Button
+									variant="ghost"
+									size="sm"
+									className="h-7 px-2 text-xs"
+									onClick={() => {
+										setJoinedFrom("");
+										setJoinedTo("");
+									}}>
+									Clear date filter
+								</Button>
+							)}
+						</div>
+
 						{/* Segments */}
 						<div className="grid grid-cols-2 gap-2">
 							{segmentDefs.map(({ key, label }) => {
@@ -377,7 +445,7 @@ export default function PolicyUpdatePage() {
 									<p className="text-sm text-muted-foreground">No account holders loaded.</p>
 								)}
 								{recipients.length > 0 && filteredRecipients.length === 0 && (
-									<p className="text-sm text-muted-foreground">No addresses match your search.</p>
+									<p className="text-sm text-muted-foreground">No addresses match your filters.</p>
 								)}
 								{filteredRecipients.slice(0, 500).map((r) => (
 									<label
