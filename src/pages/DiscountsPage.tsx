@@ -19,6 +19,7 @@ import {
 import type { DiscountCode } from "@/types/models";
 import { Ticket, Copy } from "lucide-react";
 import { restApi } from "@/lib/rest-client";
+import { toLocalDateString } from "@/lib/utils";
 import { useResourceList } from "@/hooks/use-resource-list";
 
 export default function DiscountsPage() {
@@ -191,9 +192,7 @@ export default function DiscountsPage() {
 		const payload = {
 			code: String(formData.get("code") || ""),
 			discount_percentage: Number(formData.get("discount_percentage") || 0),
-			expiry_date: formExpiryDate
-				? formExpiryDate.toISOString().slice(0, 10)
-				: "",
+			expiry_date: formExpiryDate ? toLocalDateString(formExpiryDate) : "",
 			is_active: formData.get("isActive") === "on",
 		};
 

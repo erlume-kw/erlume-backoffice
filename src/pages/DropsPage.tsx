@@ -31,6 +31,7 @@ import {
 } from "@/components/ui/alert-dialog";
 import { restApi } from "@/lib/rest-client";
 import { getEnumOptions, getEnumValues } from "@/lib/enums";
+import { toLocalDateString } from "@/lib/utils";
 import { useResourceList } from "@/hooks/use-resource-list";
 import { useNotice } from "@/components/common/NoticeDialog";
 
@@ -442,7 +443,7 @@ export default function DropsPage() {
 			nameAr: String(formData.get("nameAr") || ""),
 			description: String(formData.get("description") || ""),
 			descriptionAr: String(formData.get("descriptionAr") || ""),
-			releaseDate: formReleaseDate ? formReleaseDate.toISOString().slice(0, 10) : "",
+			releaseDate: formReleaseDate ? toLocalDateString(formReleaseDate) : "",
 			status: String(formData.get("status") || "upcoming"),
 			bannerImageUrl: formBannerUrl[0] ?? undefined,
 		};

@@ -21,6 +21,7 @@ import type { Item, Seller, User } from "@/types/models";
 import { DatePicker, DateTimePicker } from "@/components/ui/date-picker";
 import { Store, QrCode, CalendarCheck2 } from "lucide-react";
 import { restApi } from "@/lib/rest-client";
+import { toLocalDateString } from "@/lib/utils";
 import { useNotice } from "@/components/common/NoticeDialog";
 import { getEnumOptions, getEnumValues } from "@/lib/enums";
 import { useResourceList } from "@/hooks/use-resource-list";
@@ -600,7 +601,7 @@ export default function SellersPage() {
 			isDeactivated: formData.get("isDeactivated") === "on",
 			consentGiven: formData.get("consentGiven") === "on",
 			preferredPickupDate: formPreferredPickupDate && !isNaN(formPreferredPickupDate.getTime())
-				? formPreferredPickupDate.toISOString().slice(0, 10)
+				? toLocalDateString(formPreferredPickupDate)
 				: "",
 			escalationStatus:
 				String(formData.get("escalationStatus") || "").trim() || undefined,
@@ -649,7 +650,7 @@ export default function SellersPage() {
 		const createSellerPayload = {
 			consentGiven: formData.get("consentGiven") === "on",
 			preferredPickupDate: formPreferredPickupDate && !isNaN(formPreferredPickupDate.getTime())
-				? formPreferredPickupDate.toISOString().slice(0, 10)
+				? toLocalDateString(formPreferredPickupDate)
 				: "",
 			onboardingStatus:
 				onboardingStatusSelectValue === "__none__"

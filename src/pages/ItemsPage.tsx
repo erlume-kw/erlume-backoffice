@@ -30,6 +30,7 @@ import { DatePicker } from "@/components/ui/date-picker";
 import { Tag } from "lucide-react";
 import { restApi } from "@/lib/rest-client";
 import { formatApiError, getFieldErrors } from "@/lib/error-utils";
+import { toLocalDateString } from "@/lib/utils";
 import { getEnumOptions, getEnumValues } from "@/lib/enums";
 import { useResourceList } from "@/hooks/use-resource-list";
 
@@ -549,9 +550,7 @@ export default function ItemsPage() {
 			authenticatedAt: formAuthenticatedAt
 				? formAuthenticatedAt.toISOString()
 				: undefined,
-			returnDate: formReturnDate
-				? formReturnDate.toISOString().slice(0, 10)
-				: undefined,
+			returnDate: formReturnDate ? toLocalDateString(formReturnDate) : undefined,
 			returnStatus:
 				String(formData.get("returnStatus") || "").trim() || undefined,
 			uploadedAt: editingItem?.uploadedAt ?? new Date().toISOString(),
