@@ -372,6 +372,21 @@ export interface ShippingMethod {
 	updatedAt: string;
 }
 
+// Area-based Standard delivery fee: one default + per-area overrides.
+export interface DeliveryAreaOverride {
+	area: string;
+	fee: number;
+}
+
+export interface DeliverySetting {
+	_id?: string;
+	key: string;
+	defaultFee: number;
+	areaOverrides: DeliveryAreaOverride[];
+	createdAt?: string;
+	updatedAt?: string;
+}
+
 export interface NewsletterSubscriber {
 	_id: string;
 	email: string;

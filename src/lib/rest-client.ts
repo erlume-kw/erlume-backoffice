@@ -17,6 +17,7 @@ import type {
 	Quote,
 	Sale,
 	ShippingMethod,
+	DeliverySetting,
 	SubCategory,
 	Transaction,
 } from "@/types/models";
@@ -599,6 +600,17 @@ export const restApi = {
 			}),
 		delete: (id: string) =>
 			apiRequest<void>(`${endpoints.shipping}/${id}`, { method: "DELETE" }),
+		// Area-based Standard delivery fee (default + per-area overrides).
+		getDeliveryConfig: () =>
+			apiRequest<DeliverySetting>(`${endpoints.shipping}/delivery-config`),
+		updateDeliveryConfig: (data: {
+			defaultFee?: number;
+			areaOverrides?: { area: string; fee: number }[];
+		}) =>
+			apiRequest<DeliverySetting>(`${endpoints.shipping}/delivery-config`, {
+				method: "PUT",
+				body: JSON.stringify(data),
+			}),
 	},
 	newsletter: {
 		getAll: (includeInactive?: boolean) =>

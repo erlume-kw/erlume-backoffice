@@ -53,7 +53,7 @@ const navigation = [
 	{ name: "Banners", href: "/banners", icon: Image },
 	{ name: "Discount Codes", href: "/discounts", icon: Ticket },
 	{ name: "Reviews", href: "/reviews", icon: Star },
-	{ name: "Shipping", href: "/shipping", icon: Truck },
+	{ name: "Delivery", href: "/shipping", icon: Truck },
 	{ name: "Newsletter", href: "/newsletter", icon: Mail },
 	{ name: "Policy Update", href: "/policy-update", icon: ShieldCheck },
 	{ name: "Logs", href: "/logs", icon: History },
