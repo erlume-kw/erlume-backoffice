@@ -32,7 +32,17 @@ export default function ImageUploader({
 	const [error, setError] = useState("");
 	const [urlInput, setUrlInput] = useState("");
 	const [showUrlInput, setShowUrlInput] = useState(false);
+	const [dragIndex, setDragIndex] = useState<number | null>(null);
 	const inputRef = useRef<HTMLInputElement>(null);
+
+	const move = (from: number, to: number) => {
+		if (from === to || to < 0 || to >= urls.length) return;
+		const updated = [...urls];
+		const [item] = updated.splice(from, 1);
+		updated.splice(to, 0, item);
+		setUrls(updated);
+		onChange(updated);
+	};
 
 	const handleFiles = async (files: FileList | null) => {
 		if (!files || files.length === 0) return;
@@ -73,37 +83,57 @@ export default function ImageUploader({
 
 	return (
 		<div className="space-y-2">
-			{/* Thumbnails */}
+			{/* Thumbnails — drag to reorder; first image is the cover */}
 			{urls.length > 0 && (
-				<div className="flex flex-wrap gap-2">
-					{urls.map((url, i) => (
-						<div key={url + i} className="relative group">
-							<img
-								src={url}
-								alt={`upload-${i}`}
-								className="h-20 w-20 rounded-md object-cover border border-border bg-muted"
-								onError={(e) => {
-									const target = e.currentTarget;
-									target.style.display = "none";
-									const fallback = target.nextElementSibling as HTMLElement;
-									if (fallback) fallback.style.display = "flex";
-								}}
-							/>
-							<div className="h-20 w-20 rounded-md border border-border bg-muted flex-col items-center justify-center gap-1 hidden">
-								<FileText className="h-6 w-6 text-muted-foreground" />
-								<span className="text-[10px] text-muted-foreground truncate w-16 text-center px-1">
-									{url.split("/").pop()?.slice(0, 12) ?? "file"}
-								</span>
+				<>
+					<div className="flex flex-wrap gap-2">
+						{urls.map((url, i) => (
+							<div
+								key={url + i}
+								className={cn(
+									"relative group cursor-move",
+									dragIndex === i && "opacity-40",
+								)}
+								draggable
+								onDragStart={() => setDragIndex(i)}
+								onDragOver={(e) => e.preventDefault()}
+								onDrop={() => { if (dragIndex !== null) move(dragIndex, i); setDragIndex(null); }}
+								onDragEnd={() => setDragIndex(null)}>
+								<img
+									src={url}
+									alt={`upload-${i}`}
+									className="h-20 w-20 rounded-md object-cover border border-border bg-muted"
+									onError={(e) => {
+										const target = e.currentTarget;
+										target.style.display = "none";
+										const fallback = target.nextElementSibling as HTMLElement;
+										if (fallback) fallback.style.display = "flex";
+									}}
+								/>
+								<div className="h-20 w-20 rounded-md border border-border bg-muted flex-col items-center justify-center gap-1 hidden">
+									<FileText className="h-6 w-6 text-muted-foreground" />
+									<span className="text-[10px] text-muted-foreground truncate w-16 text-center px-1">
+										{url.split("/").pop()?.slice(0, 12) ?? "file"}
+									</span>
+								</div>
+								{i === 0 && (
+									<span className="absolute bottom-0 inset-x-0 bg-primary/80 text-primary-foreground text-[9px] font-medium text-center rounded-b-md py-0.5">
+										Cover
+									</span>
+								)}
+								<button
+									type="button"
+									onClick={() => remove(i)}
+									className="absolute -top-1.5 -right-1.5 h-5 w-5 rounded-full bg-destructive text-destructive-foreground flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity">
+									<X className="h-3 w-3" />
+								</button>
 							</div>
-							<button
-								type="button"
-								onClick={() => remove(i)}
-								className="absolute -top-1.5 -right-1.5 h-5 w-5 rounded-full bg-destructive text-destructive-foreground flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity">
-								<X className="h-3 w-3" />
-							</button>
-						</div>
-					))}
-				</div>
+						))}
+					</div>
+					{urls.length > 1 && (
+						<p className="text-[11px] text-muted-foreground">Drag to reorder — the first image is the cover.</p>
+					)}
+				</>
 			)}
 
 			{/* URL input (shown when toggled) */}
