@@ -87,6 +87,7 @@ export interface Item {
 	size: string;
 	itemName: string;
 	itemModel?: string;
+	description?: string;
 	year?: string;
 	quantity: string;
 	brandName: string;

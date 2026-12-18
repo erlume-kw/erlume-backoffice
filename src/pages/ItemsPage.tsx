@@ -9,6 +9,7 @@ import ImageUploader from "@/components/common/ImageUploader";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
+import { Textarea } from "@/components/ui/textarea";
 import { Label } from "@/components/ui/label";
 import {
 	Select,
@@ -529,6 +530,7 @@ export default function ItemsPage() {
 			category_id: formCategoryId,
 			listingPrice: listingPriceValue,
 			itemModel: String(formData.get("itemModel") || "").trim() || undefined,
+			description: String(formData.get("description") || "").trim() || undefined,
 			year: yearValue || undefined,
 			sub_category_id: formSubCategoryId || undefined,
 			drop_id: formDropId || undefined,
@@ -985,6 +987,10 @@ export default function ItemsPage() {
 							<div className="p-3 bg-muted/30 rounded-lg">
 								<p className="text-sm text-muted-foreground">Year</p>
 								<p className="font-medium">{selectedItem.year ?? "—"}</p>
+							</div>
+							<div className="p-3 bg-muted/30 rounded-lg sm:col-span-2">
+								<p className="text-sm text-muted-foreground">Description</p>
+								<p className="font-medium whitespace-pre-line">{selectedItem.description || "—"}</p>
 							</div>
 							<div className="p-3 bg-muted/30 rounded-lg">
 								<p className="text-sm text-muted-foreground">Listing Price</p>
@@ -1518,6 +1524,16 @@ export default function ItemsPage() {
 										type="number"
 										defaultValue={editingItem?.year}
 										placeholder="Year"
+									/>
+								</div>
+								<div className="space-y-2">
+									<Label htmlFor="description">Description</Label>
+									<Textarea
+										id="description"
+										name="description"
+										defaultValue={editingItem?.description}
+										placeholder="Story / listing copy shown on the product page (optional)"
+										rows={5}
 									/>
 								</div>
 							</div>
