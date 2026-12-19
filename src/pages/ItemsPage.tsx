@@ -1,11 +1,13 @@
-import { useCallback, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { AdminLayout } from "@/components/layout/AdminLayout";
 import { PageHeader } from "@/components/layout/PageHeader";
 import { DataTable, Column } from "@/components/common/DataTable";
 import { StatusBadge } from "@/components/common/StatusBadge";
+import { useNotice } from "@/components/common/NoticeDialog";
 import { FilterBar } from "@/components/common/FilterBar";
 import { DetailPanel } from "@/components/common/DetailPanel";
 import ImageUploader from "@/components/common/ImageUploader";
+import ThumbnailPositioner from "@/components/common/ThumbnailPositioner";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
@@ -26,24 +28,150 @@ import type {
 	SubCategory,
 	User,
 } from "@/types/models";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import {
+	Collapsible,
+	CollapsibleContent,
+	CollapsibleTrigger,
+} from "@/components/ui/collapsible";
 import { DatePicker } from "@/components/ui/date-picker";
-import { Tag } from "lucide-react";
+import { ChevronDown, Tag } from "lucide-react";
 import { restApi } from "@/lib/rest-client";
 import { formatApiError, getFieldErrors } from "@/lib/error-utils";
 import { toLocalDateString } from "@/lib/utils";
+import { getItemThumbnail, getThumbnailArea } from "@/lib/item-image";
 import { getEnumOptions, getEnumValues } from "@/lib/enums";
 import { useResourceList } from "@/hooks/use-resource-list";
 
+type SectionKey =
+	| "photos"
+	| "basics"
+	| "pricing"
+	| "details"
+	| "assignment"
+	| "documents"
+	| "flags"
+	| "authentication";
+
+const DEFAULT_OPEN_SECTIONS: SectionKey[] = ["photos", "basics", "pricing", "details"];
+
+// Which form section each field lives in, so a validation failure can open it.
+const FIELD_SECTION: Record<string, SectionKey> = {
+	imageUrls: "photos",
+	mainImageUrl: "photos",
+	itemName: "basics",
+	brandName: "basics",
+	category_id: "basics",
+	sub_category_id: "basics",
+	basePrice: "pricing",
+	itemStatus: "pricing",
+	quantity: "pricing",
+	listingPrice: "pricing",
+	condition: "details",
+	size: "details",
+	color: "details",
+	itemModel: "details",
+	year: "details",
+	description: "details",
+	seller_id: "assignment",
+	drop_id: "assignment",
+	receiptPhotoUrls: "documents",
+	priceEstimatorUrls: "documents",
+	quoteUrls: "documents",
+	approved: "flags",
+	approvedNextDrop: "flags",
+	authNeeded: "flags",
+	cleaningNeeded: "flags",
+	photographed: "flags",
+	authenticationStatus: "authentication",
+	authenticatedAt: "authentication",
+	returnStatus: "authentication",
+	returnDate: "authentication",
+};
+
+// Fields that show their own error message next to the input.
+const INLINE_ERROR_FIELDS = new Set([
+	"itemName",
+	"brandName",
+	"category_id",
+	"basePrice",
+	"itemStatus",
+	"quantity",
+	"listingPrice",
+	"condition",
+	"size",
+	"color",
+	"imageUrls",
+]);
+
+function FormSection({
+	title,
+	summary,
+	open,
+	onOpenChange,
+	children,
+}: {
+	title: string;
+	summary: string;
+	open: boolean;
+	onOpenChange: (open: boolean) => void;
+	children: ReactNode;
+}) {
+	return (
+		<Collapsible open={open} onOpenChange={onOpenChange} className="rounded-lg border border-border">
+			<CollapsibleTrigger className="flex w-full items-center justify-between gap-3 px-4 py-3 text-left">
+				<span>
+					<span className="block text-sm font-semibold">{title}</span>
+					<span className="block text-xs text-muted-foreground">{summary}</span>
+				</span>
+				<ChevronDown
+					className={`h-4 w-4 shrink-0 text-muted-foreground transition-transform ${open ? "rotate-180" : ""}`}
+				/>
+			</CollapsibleTrigger>
+			{/* Stays mounted when closed so its inputs are still part of the submitted form. */}
+			<CollapsibleContent forceMount className="space-y-4 px-4 pb-4 data-[state=closed]:hidden">
+				{children}
+			</CollapsibleContent>
+		</Collapsible>
+	);
+}
+
+/** Cover photo in the list, or a placeholder icon when there is none (display only). */
+function ItemThumbnail({ item }: { item: Item }) {
+	const src = getItemThumbnail(item);
+	const [failedSrc, setFailedSrc] = useState<string>();
+	return (
+		<div className="w-12 h-12 shrink-0 overflow-hidden rounded-lg bg-muted flex items-center justify-center">
+			{src && src !== failedSrc ? (
+				<img
+					src={src}
+					alt=""
+					loading="lazy"
+					className="h-full w-full object-cover"
+					onError={() => setFailedSrc(src)}
+				/>
+			) : (
+				<Tag className="h-5 w-5 text-muted-foreground" />
+			)}
+		</div>
+	);
+}
+
+const createdTime = (item: Item) => new Date(item.createdAt).getTime() || 0;
+
 export default function ItemsPage() {
+	const { notify } = useNotice();
 	const [search, setSearch] = useState("");
 	const [filters, setFilters] = useState<Record<string, string | undefined>>(
 		{},
 	);
+	const [sortOrder, setSortOrder] = useState<"newest" | "oldest">("newest");
+	const [createdFrom, setCreatedFrom] = useState<Date | undefined>(undefined);
+	const [createdTo, setCreatedTo] = useState<Date | undefined>(undefined);
 	const [selectedItem, setSelectedItem] = useState<Item | null>(null);
 	const [showForm, setShowForm] = useState(false);
 	const [editingItem, setEditingItem] = useState<Item | null>(null);
-	const [formStep, setFormStep] = useState(1);
+	const [openSections, setOpenSections] = useState<SectionKey[]>(DEFAULT_OPEN_SECTIONS);
+	const formRef = useRef<HTMLFormElement>(null);
 	const [formCondition, setFormCondition] = useState("gently_used");
 	const [formStatus, setFormStatus] = useState("available");
 	const [formDropId, setFormDropId] = useState<string | undefined>(undefined);
@@ -67,6 +195,7 @@ export default function ItemsPage() {
 	// jump-to-first-bad-step behaviour. Server-side validation details are mapped
 	// into the same shape so a rejected save highlights the exact fields too.
 	const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
+	const [errorScrollKey, setErrorScrollKey] = useState(0);
 	const clearFieldError = (name: string) =>
 		setFieldErrors((prev) => {
 			if (!prev[name]) return prev;
@@ -76,27 +205,33 @@ export default function ItemsPage() {
 		});
 	const fieldErrorText = (name: string) =>
 		fieldErrors[name] ? (
-			<p className="text-xs text-destructive mt-1">{fieldErrors[name]}</p>
+			<p data-field-error className="text-xs text-destructive mt-1">{fieldErrors[name]}</p>
 		) : null;
 	const errorBorder = (name: string) =>
 		fieldErrors[name] ? "border-destructive focus-visible:ring-destructive" : undefined;
-	// Which wizard step each field lives on — so a validation failure can jump the
-	// user to the first step that has an error.
-	const FIELD_STEP: Record<string, number> = {
-		itemName: 1,
-		brandName: 1,
-		category_id: 1,
-		basePrice: 2,
-		itemStatus: 2,
-		quantity: 2,
-		listingPrice: 2,
-		condition: 3,
-		size: 3,
-		color: 3,
-		imageUrls: 5,
+	const sectionProps = (key: SectionKey) => ({
+		open: openSections.includes(key),
+		onOpenChange: (open: boolean) =>
+			setOpenSections((prev) => (open ? [...prev, key] : prev.filter((k) => k !== key))),
+	});
+	/** Show field errors, opening any collapsed section that contains one. */
+	const showFieldErrors = (errors: Record<string, string>) => {
+		setFieldErrors(errors);
+		setErrorScrollKey((k) => k + 1);
+		const sections = Object.keys(errors).map((k) => FIELD_SECTION[k]).filter(Boolean);
+		setOpenSections((prev) => Array.from(new Set([...prev, ...sections])));
 	};
+	useEffect(() => {
+		if (Object.keys(fieldErrors).length === 0) return;
+		formRef.current
+			?.querySelector(".text-destructive[data-field-error]")
+			?.scrollIntoView({ block: "center", behavior: "smooth" });
+		// Only when a save attempt fails, not as individual errors are cleared.
+		// eslint-disable-next-line react-hooks/exhaustive-deps
+	}, [errorScrollKey]);
 	const [formImageUrls, setFormImageUrls] = useState<string[]>([]);
-	const [formMainImageUrl, setFormMainImageUrl] = useState<string>("");
+	// Positioned view of the cover for the website grid; "" = default centring.
+	const [formThumbnailUrl, setFormThumbnailUrl] = useState("");
 	const [formReceiptUrls, setFormReceiptUrls] = useState<string[]>([]);
 	const [formPriceEstimatorUrls, setFormPriceEstimatorUrls] = useState<string[]>([]);
 	const [formQuoteUrls, setFormQuoteUrls] = useState<string[]>([]);
@@ -237,7 +372,15 @@ export default function ItemsPage() {
 		return candidate.sellerId ?? item.seller_id ?? "";
 	};
 
-	const filteredItems = items.filter((item) => {
+	// Ranges cover whole local days and work whichever way round they are picked.
+	const [rangeStart, rangeEnd] =
+		createdFrom && createdTo && createdFrom > createdTo
+			? [createdTo, createdFrom]
+			: [createdFrom, createdTo];
+	const rangeStartTime = rangeStart ? new Date(rangeStart).setHours(0, 0, 0, 0) : -Infinity;
+	const rangeEndTime = rangeEnd ? new Date(rangeEnd).setHours(23, 59, 59, 999) : Infinity;
+
+	const matchingItems = items.filter((item) => {
 		const matchesSearch =
 			search === "" ||
 			(item.itemName ?? "").toLowerCase().includes(search.toLowerCase()) ||
@@ -251,7 +394,10 @@ export default function ItemsPage() {
 			item.authenticationStatus === filters.authenticationStatus;
 		const matchesReturn =
 			!filters.returnStatus || item.returnStatus === filters.returnStatus;
+		const created = createdTime(item);
+		const matchesCreated = created >= rangeStartTime && created <= rangeEndTime;
 		return (
+			matchesCreated &&
 			matchesSearch &&
 			matchesStatus &&
 			matchesCondition &&
@@ -260,6 +406,11 @@ export default function ItemsPage() {
 			matchesReturn
 		);
 	});
+	const filteredItems = matchingItems.sort((a, b) =>
+		sortOrder === "newest"
+			? createdTime(b) - createdTime(a)
+			: createdTime(a) - createdTime(b),
+	);
 	const allFilteredIds = filteredItems.map((i) => i._id);
 	const allSelected =
 		allFilteredIds.length > 0 &&
@@ -297,9 +448,7 @@ export default function ItemsPage() {
 			header: "Item",
 			render: (item) => (
 				<div className="flex items-center gap-3">
-					<div className="w-12 h-12 rounded-lg bg-muted flex items-center justify-center">
-						<Tag className="h-5 w-5 text-muted-foreground" />
-					</div>
+					<ItemThumbnail item={item} />
 					<div>
 						<p className="font-medium text-foreground">{item.itemName}</p>
 						<p className="text-sm text-muted-foreground">{item.brandName}</p>
@@ -509,6 +658,15 @@ export default function ItemsPage() {
 		const priceEstimatorUrls = formPriceEstimatorUrls;
 		const quoteUrls = formQuoteUrls;
 
+		// The cover is always the first photo, positioned if an adjustment was made.
+		const cover = imageUrls[0];
+		const positioned = getThumbnailArea(formThumbnailUrl, cover) !== null;
+		const mainImageUrl = positioned
+			? formThumbnailUrl
+			: /^https?:\/\//.test(cover ?? "")
+				? cover
+				: undefined;
+
 		const itemNameVal = String(formData.get("itemName") || "").trim();
 		const brandNameVal = (
 			formBrand && formBrand !== "__placeholder__" ? formBrand : ""
@@ -536,7 +694,7 @@ export default function ItemsPage() {
 			drop_id: formDropId || undefined,
 			seller_id: formSellerId || undefined,
 			imageUrls,
-			mainImageUrl: formMainImageUrl || undefined,
+			mainImageUrl,
 			receiptPhotoUrls: receiptPhotoUrls.length ? receiptPhotoUrls : undefined,
 			priceEstimatorUrls: priceEstimatorUrls.length
 				? priceEstimatorUrls
@@ -586,13 +744,8 @@ export default function ItemsPage() {
 		if (imageUrls.length === 0) errors.imageUrls = "Add at least one image.";
 
 		if (Object.keys(errors).length > 0) {
-			setFieldErrors(errors);
-			setFormError("Please fix the highlighted fields below.");
-			// Jump to the first step that has an error so it's actually visible.
-			const steps = Object.keys(errors)
-				.map((k) => FIELD_STEP[k])
-				.filter((s): s is number => typeof s === "number");
-			if (steps.length) setFormStep(Math.min(...steps));
+			showFieldErrors(errors);
+			setFormError("Please fix the highlighted fields.");
 			return;
 		}
 		setFieldErrors({});
@@ -601,9 +754,23 @@ export default function ItemsPage() {
 			if (editingItem) {
 				await restApi.items.update(editingItem._id, payload as Partial<Item>);
 			} else {
-				await restApi.items.create(
+				const created = (await restApi.items.create(
 					payload as Omit<Item, "_id" | "createdAt" | "updatedAt">,
-				);
+				)) as Partial<Item> & { data?: Partial<Item> };
+				// The create endpoint ignores mainImageUrl, so save the position separately.
+				const createdId = created?._id ?? created?.data?._id;
+				if (positioned && createdId) {
+					try {
+						await restApi.items.patch(createdId, { mainImageUrl });
+					} catch (err) {
+						// The item exists: failing here would invite a duplicate on retry.
+						console.error("Failed to save thumbnail position", err);
+						notify({
+							title: "Item added, but the thumbnail position wasn't saved",
+							message: "Edit the item to set the thumbnail position again.",
+						});
+					}
+				}
 			}
 			await reload();
 			setShowForm(false);
@@ -618,23 +785,65 @@ export default function ItemsPage() {
 			// Map server-side validation details to the same per-field errors.
 			const serverFieldErrors = getFieldErrors(err);
 			if (Object.keys(serverFieldErrors).length > 0) {
-				setFieldErrors(serverFieldErrors);
-				const unmapped = Object.keys(serverFieldErrors).filter((k) => !(k in FIELD_STEP));
-				setFormError(
-					unmapped.length
-						? formatApiError(err) // some fields have no matching input — show them in the banner
-						: "Please fix the highlighted fields below.",
+				showFieldErrors(serverFieldErrors);
+				const hasUnlabelled = Object.keys(serverFieldErrors).some(
+					(k) => !INLINE_ERROR_FIELDS.has(k),
 				);
-				const steps = Object.keys(serverFieldErrors)
-					.map((k) => FIELD_STEP[k])
-					.filter((s): s is number => typeof s === "number");
-				if (steps.length) setFormStep(Math.min(...steps));
+				setFormError(
+					hasUnlabelled
+						? formatApiError(err) // some fields have no inline message — show them in the banner
+						: "Please fix the highlighted fields.",
+				);
 			} else {
 				setFormError(formatApiError(err) || "Failed to save item");
 			}
 			console.error("Failed to save item", err);
 		}
 	};
+
+	/** Open the form for an existing item, or blank (null) to add one. */
+	const openForm = (item: Item | null) => {
+		setEditingItem(item);
+		setFormAuthenticatedAt(item?.authenticatedAt ? new Date(item.authenticatedAt) : undefined);
+		setFormReturnDate(item?.returnDate ? new Date(item.returnDate) : undefined);
+		setFormError(null);
+		setFieldErrors({});
+		setOpenSections(DEFAULT_OPEN_SECTIONS);
+		setFormCondition(item?.condition ?? "gently_used");
+		setFormStatus(item?.itemStatus ?? "available");
+		setFormDropId(item?.drop_id);
+		setFormSellerId(item ? getSellerId(item) : "");
+		setSellerSearch("");
+		setFormCategoryId(item?.category_id ?? "");
+		setFormSubCategoryId(item?.sub_category_id ?? undefined);
+		setFormBrand(item?.brandName ?? "");
+		setBrandSearch("");
+		setFormImageUrls(item?.imageUrls ?? []);
+		setFormThumbnailUrl(
+			getThumbnailArea(item?.mainImageUrl, item?.imageUrls?.[0]) ? item!.mainImageUrl! : "",
+		);
+		setFormReceiptUrls(item?.receiptPhotoUrls ?? []);
+		setFormPriceEstimatorUrls(item?.priceEstimatorUrls ?? []);
+		setFormQuoteUrls(item?.quoteUrls ?? []);
+		setShowForm(true);
+	};
+
+	const closeForm = () => {
+		setShowForm(false);
+		setEditingItem(null);
+		setFormError(null);
+		setFieldErrors({});
+	};
+
+	// Other items' thumbnails to line this one up against.
+	const thumbnailNeighbours = items
+		.filter((i) => i._id !== editingItem?._id && i.itemStatus === "available")
+		.sort((a, b) => createdTime(b) - createdTime(a))
+		.flatMap((i) => {
+			const url = getItemThumbnail(i);
+			return url ? [{ id: i._id, url }] : [];
+		})
+		.slice(0, 2);
 
 	return (
 		<AdminLayout>
@@ -646,29 +855,7 @@ export default function ItemsPage() {
 				searchPlaceholder="Search items..."
 				onRefresh={handleRefresh}
 				refreshing={loading}
-				onAdd={() => {
-					setEditingItem(null);
-					setFormAuthenticatedAt(undefined);
-					setFormReturnDate(undefined);
-					setFormError(null);
-					setFieldErrors({});
-					setFormStep(1);
-					setFormCondition("gently_used");
-					setFormStatus("available");
-					setFormDropId(undefined);
-					setFormSellerId("");
-					setSellerSearch("");
-					setFormCategoryId("");
-					setFormSubCategoryId(undefined);
-					setFormBrand("");
-					setBrandSearch("");
-					setFormImageUrls([]);
-					setFormMainImageUrl("");
-					setFormReceiptUrls([]);
-					setFormPriceEstimatorUrls([]);
-					setFormQuoteUrls([]);
-					setShowForm(true);
-				}}
+				onAdd={() => openForm(null)}
 				addLabel="Add Item"
 			/>
 
@@ -725,8 +912,43 @@ export default function ItemsPage() {
 						},
 					]}
 					onFilterChange={handleFilterChange}
-					onClearAll={() => setFilters({})}
-				/>
+					onClearAll={() => {
+						setFilters({});
+						setCreatedFrom(undefined);
+						setCreatedTo(undefined);
+					}}
+					hasExtraFilters={!!createdFrom || !!createdTo}>
+					<div className="flex items-center gap-2">
+						<span className="text-sm text-muted-foreground">Sort:</span>
+						<Select
+							value={sortOrder}
+							onValueChange={(v) => setSortOrder(v as "newest" | "oldest")}>
+							<SelectTrigger className="w-40 h-9 bg-background" aria-label="Sort by date created">
+								<SelectValue />
+							</SelectTrigger>
+							<SelectContent>
+								<SelectItem value="newest">Newest first</SelectItem>
+								<SelectItem value="oldest">Oldest first</SelectItem>
+							</SelectContent>
+						</Select>
+					</div>
+					<div className="flex items-center gap-2">
+						<span className="text-sm text-muted-foreground">Created:</span>
+						<DatePicker
+							value={createdFrom}
+							onChange={setCreatedFrom}
+							placeholder="From"
+							className="h-9 w-56 bg-background"
+						/>
+						<span className="text-sm text-muted-foreground">to</span>
+						<DatePicker
+							value={createdTo}
+							onChange={setCreatedTo}
+							placeholder="To"
+							className="h-9 w-56 bg-background"
+						/>
+					</div>
+				</FilterBar>
 
 				{selectedIds.length > 0 && (
 					<div className="flex items-center gap-2 rounded-lg border bg-muted/40 px-3 py-2 mb-2">
@@ -819,31 +1041,7 @@ export default function ItemsPage() {
 					columns={columns}
 					keyExtractor={(item) => item._id}
 					onView={(item) => setSelectedItem(item)}
-					onEdit={(item) => {
-						setEditingItem(item);
-						setFormAuthenticatedAt(
-							item.authenticatedAt ? new Date(item.authenticatedAt) : undefined,
-						);
-						setFormReturnDate(
-							item.returnDate ? new Date(item.returnDate) : undefined,
-						);
-						setFormStep(1);
-						setFormCondition(item.condition);
-						setFormBrand(item.brandName ?? "");
-						setBrandSearch("");
-						setFormStatus(item.itemStatus);
-						setFormDropId(item.drop_id);
-						setFormSellerId(getSellerId(item));
-						setSellerSearch("");
-						setFormCategoryId(item.category_id);
-						setFormSubCategoryId(item.sub_category_id ?? undefined);
-						setFormImageUrls(item.imageUrls ?? []);
-						setFormMainImageUrl(item.mainImageUrl ?? "");
-						setFormReceiptUrls(item.receiptPhotoUrls ?? []);
-						setFormPriceEstimatorUrls(item.priceEstimatorUrls ?? []);
-						setFormQuoteUrls(item.quoteUrls ?? []);
-						setShowForm(true);
-					}}
+					onEdit={openForm}
 					onDelete={(item) => {
 						void handleDelete(item._id);
 					}}
@@ -859,9 +1057,9 @@ export default function ItemsPage() {
 				{selectedItem && (
 					<div className="space-y-6">
 						<div className="aspect-video bg-muted rounded-lg flex items-center justify-center overflow-hidden">
-							{(selectedItem.mainImageUrl ?? selectedItem.imageUrls?.[0]) ? (
+							{selectedItem.imageUrls?.[0] ? (
 								<img
-									src={selectedItem.mainImageUrl ?? selectedItem.imageUrls[0]}
+									src={selectedItem.imageUrls[0]}
 									alt={selectedItem.itemName}
 									className="w-full h-full object-contain"
 								/>
@@ -1126,30 +1324,7 @@ export default function ItemsPage() {
 							variant="outline"
 							className="w-full"
 							onClick={() => {
-								setEditingItem(selectedItem);
-								setFormAuthenticatedAt(
-									selectedItem.authenticatedAt
-										? new Date(selectedItem.authenticatedAt)
-										: undefined,
-								);
-								setFormReturnDate(
-									selectedItem.returnDate
-										? new Date(selectedItem.returnDate)
-										: undefined,
-								);
-								setFormError(null);
-								setFieldErrors({});
-								setFormStep(1);
-								setFormCondition(selectedItem.condition);
-								setFormBrand(selectedItem.brandName ?? "");
-								setBrandSearch("");
-								setFormStatus(selectedItem.itemStatus);
-								setFormDropId(selectedItem.drop_id);
-								setFormSellerId(getSellerId(selectedItem));
-								setSellerSearch("");
-								setFormCategoryId(selectedItem.category_id);
-								setFormSubCategoryId(selectedItem.sub_category_id ?? undefined);
-								setShowForm(true);
+								openForm(selectedItem);
 								setSelectedItem(null);
 							}}>
 							Edit Item
@@ -1161,678 +1336,537 @@ export default function ItemsPage() {
 			{/* Add/Edit Item Form */}
 			<DetailPanel
 				open={showForm}
-				onClose={() => {
-					setShowForm(false);
-					setEditingItem(null);
-					setFormAuthenticatedAt(undefined);
-					setFormReturnDate(undefined);
-					setFormError(null);
-					setFieldErrors({});
-					setFormSellerId("");
-					setSellerSearch("");
-					setFormCategoryId("");
-					setFormSubCategoryId(undefined);
-					setFormBrand("");
-					setBrandSearch("");
-					setFormStep(1);
-				}}
+				onClose={closeForm}
 				title={editingItem ? "Edit Item" : "Add Item"}
 				type="dialog"
-				size="lg">
-				<form className="flex flex-col gap-4" onSubmit={handleSubmit} noValidate>
-					<>
+				size="full">
+				<form ref={formRef} className="-mb-6 space-y-4" onSubmit={handleSubmit} noValidate>
+					<FormSection title="Photos" summary="Item photos and website thumbnail" {...sectionProps("photos")}>
+						<div className="space-y-2">
+							<Label>Item Images <span className="text-destructive">*</span></Label>
+							<ImageUploader
+								folder="items"
+								defaultUrls={formImageUrls}
+								onChange={(urls) => {
+									setFormImageUrls(urls);
+									clearFieldError("imageUrls");
+								}}
+								multiple={true}
+								accept="image/jpeg,image/png,image/webp,image/gif,image/heic,image/heif"
+								label="Upload images"
+							/>
+								{fieldErrorText("imageUrls")}
+						</div>
+						{formImageUrls[0] && (
+							<div className="space-y-2">
+								<Label>Thumbnail position</Label>
+								<p className="text-xs text-muted-foreground">
+									Drag the outlined photo to line it up with other items in the website grid. Zoom in if it has no room to move. The product page still shows the full photo.
+								</p>
+								<ThumbnailPositioner
+									key={formImageUrls[0]}
+									cover={formImageUrls[0]}
+									value={getThumbnailArea(formThumbnailUrl, formImageUrls[0]) ? formThumbnailUrl : ""}
+									onChange={setFormThumbnailUrl}
+									neighbours={thumbnailNeighbours}
+								/>
+							</div>
+						)}
+					</FormSection>
+					<FormSection title="Basics" summary="Name, brand, category" {...sectionProps("basics")}>
+						<div className="space-y-2">
+							<Label htmlFor="itemName">Item Name</Label>
+							<Input
+								id="itemName"
+								name="itemName"
+								defaultValue={editingItem?.itemName}
+								placeholder="Classic Jacket"
+							 aria-invalid={!!fieldErrors.itemName} className={errorBorder("itemName")} onChange={() => clearFieldError("itemName")} />
+								{fieldErrorText("itemName")}
+						</div>
+						<div className="space-y-2">
+							<Label>Brand</Label>
+							{brandError && (
+								<p className="text-xs text-destructive">
+									Failed to load brands: {String(brandError)}
+								</p>
+							)}
+							{brandLoading && (
+								<p className="text-xs text-muted-foreground">
+									Loading brands...
+								</p>
+							)}
+							<Input
+								value={brandSearch}
+								onChange={(e) => setBrandSearch(e.target.value)}
+								placeholder="Search brands..."
+								disabled={brandLoading}
+							/>
+							<Select
+								value={formBrand || "__placeholder__"}
+								onValueChange={(v) =>
+									{ setFormBrand(v === "__placeholder__" ? "" : v); clearFieldError("brandName"); }
+								}
+								disabled={brandLoading}>
+								<SelectTrigger className={errorBorder("brandName")}>
+									<SelectValue placeholder="Select brand" />
+								</SelectTrigger>
+									{fieldErrorText("brandName")}
+								<SelectContent>
+									<SelectItem value="__placeholder__">
+										Select brand
+									</SelectItem>
+									{brandLoading && (
+										<SelectItem value="__loading__" disabled>
+											Loading...
+										</SelectItem>
+									)}
+									{!brandLoading && filteredBrandOptions.length === 0 && (
+										<SelectItem value="__none__" disabled>
+											{brandError
+												? "Error loading brands"
+												: "No brands found"}
+										</SelectItem>
+									)}
+									{filteredBrandOptions.map((o) => (
+										<SelectItem key={o.value} value={o.value}>
+											{o.label}
+										</SelectItem>
+									))}
+								</SelectContent>
+							</Select>
+						</div>
+						<div className="grid grid-cols-2 gap-4">
+							<div className="space-y-2">
+								<Label>Category</Label>
+								<Select
+									value={formCategoryId || "__placeholder__"}
+									onValueChange={(value) => {
+										setFormCategoryId(
+											value === "__placeholder__" ? "" : value,
+										);
+										clearFieldError("category_id");
+										setFormSubCategoryId(undefined);
+									}}>
+									<SelectTrigger className={errorBorder("category_id")}>
+										<SelectValue placeholder="Select category" />
+									</SelectTrigger>
+									{fieldErrorText("category_id")}
+									<SelectContent>
+										<SelectItem value="__placeholder__">
+											Select category
+										</SelectItem>
+										{categories.length === 0 && (
+											<SelectItem value="__none__" disabled>
+												No categories found
+											</SelectItem>
+										)}
+										{categories.map((cat) => (
+											<SelectItem key={cat._id} value={cat._id}>
+												{categoryNameById.get(cat._id) ?? cat._id}
+											</SelectItem>
+										))}
+									</SelectContent>
+								</Select>
+							</div>
+							<div className="space-y-2">
+								<Label>Subcategory</Label>
+								<Select
+									value={formSubCategoryId || "none"}
+									onValueChange={(value) =>
+										setFormSubCategoryId(
+											value === "none" ? undefined : value,
+										)
+									}>
+									<SelectTrigger>
+										<SelectValue placeholder="Select subcategory" />
+									</SelectTrigger>
+									<SelectContent>
+										<SelectItem value="none">No subcategory</SelectItem>
+										{filteredSubcategories.length === 0 && (
+											<SelectItem value="__none__" disabled>
+												No subcategories found
+											</SelectItem>
+										)}
+										{filteredSubcategories.map((sub) => (
+											<SelectItem key={sub._id} value={sub._id}>
+												{subCategoryNameById.get(sub._id) ?? sub._id}
+											</SelectItem>
+										))}
+									</SelectContent>
+								</Select>
+							</div>
+						</div>
+					</FormSection>
+					<FormSection title="Pricing" summary="Price, status, quantity" {...sectionProps("pricing")}>
+						<p className="text-xs text-muted-foreground mb-3">
+							Whole numbers (90) or decimals (90.99) are both fine — no
+							fixed format required.
+						</p>
+						<div className="grid grid-cols-2 gap-4">
+							<div className="space-y-2">
+								<Label htmlFor="basePrice">Base Price</Label>
+								<Input
+									id="basePrice"
+									name="basePrice"
+									type="number"
+									inputMode="decimal"
+									step="any"
+									min="0"
+									defaultValue={editingItem?.basePrice}
+									placeholder="e.g. 90"
+								 aria-invalid={!!fieldErrors.basePrice} className={errorBorder("basePrice")} onChange={() => clearFieldError("basePrice")} />
+								{fieldErrorText("basePrice")}
+							</div>
+							<div className="space-y-2">
+								<Label htmlFor="saleRate">Seller share (auto)</Label>
+								<Input
+									id="saleRate"
+									value={editingItem?.saleRate ? `${editingItem.saleRate}%` : "Set on save"}
+									readOnly
+									disabled
+								/>
+								<p className="text-xs text-muted-foreground">
+									From the linked quote, else the pricing formula. Updates when the listing price changes.
+								</p>
+							</div>
+						</div>
+						<div className="grid grid-cols-2 gap-4">
+							<div className="space-y-2">
+								<Label htmlFor="status">Status</Label>
+								<Select
+									value={
+										itemStatusOptions.some((o) => o.value === formStatus)
+											? formStatus
+											: (itemStatusValues[0] ?? "available")
+									}
+									onValueChange={(value) => { setFormStatus(value); clearFieldError("itemStatus"); }}>
+									<SelectTrigger className={errorBorder("itemStatus")}>
+										<SelectValue placeholder="Select status" />
+									</SelectTrigger>
+									{fieldErrorText("itemStatus")}
+									<SelectContent>
+										{itemStatusOptions.map(({ value, label }) => (
+											<SelectItem key={value} value={value}>
+												{label}
+											</SelectItem>
+										))}
+									</SelectContent>
+								</Select>
+							</div>
+							<div className="space-y-2">
+								<Label htmlFor="quantity">Quantity</Label>
+								<Input
+									id="quantity"
+									name="quantity"
+									type="number"
+									min="1"
+									step="1"
+									defaultValue={editingItem?.quantity}
+									placeholder="e.g. 3"
+								 aria-invalid={!!fieldErrors.quantity} className={errorBorder("quantity")} onChange={() => clearFieldError("quantity")} />
+								{fieldErrorText("quantity")}
+							</div>
+						</div>
+						<div className="space-y-2 max-w-xs">
+							<Label htmlFor="listingPrice">Listing price</Label>
+							<Input
+								id="listingPrice"
+								name="listingPrice"
+								type="number"
+								inputMode="decimal"
+								step="any"
+								min="0"
+								defaultValue={editingItem?.listingPrice ?? ""}
+								placeholder="e.g. 90"
+							 aria-invalid={!!fieldErrors.listingPrice} className={errorBorder("listingPrice")} onChange={() => clearFieldError("listingPrice")} />
+								{fieldErrorText("listingPrice")}
+						</div>
+					</FormSection>
+					<FormSection title="Details" summary="Condition, size, color, description" {...sectionProps("details")}>
+						<div className="grid grid-cols-2 gap-4">
+							<div className="space-y-2">
+								<Label htmlFor="condition">Condition</Label>
+								<Select
+									value={
+										itemConditionOptions.some(
+											(o) => o.value === formCondition,
+										)
+											? formCondition
+											: (itemConditionValues[0] ?? "gently_used")
+									}
+									onValueChange={(value) => { setFormCondition(value); clearFieldError("condition"); }}>
+									<SelectTrigger className={errorBorder("condition")}>
+										<SelectValue placeholder="Select condition" />
+									</SelectTrigger>
+									{fieldErrorText("condition")}
+									<SelectContent>
+										{itemConditionOptions.map(({ value, label }) => (
+											<SelectItem key={value} value={value}>
+												{label}
+											</SelectItem>
+										))}
+									</SelectContent>
+								</Select>
+							</div>
+							<div className="space-y-2">
+								<Label htmlFor="size">Size</Label>
+								<Input
+									id="size"
+									name="size"
+									defaultValue={editingItem?.size}
+									placeholder="M"
+								 aria-invalid={!!fieldErrors.size} className={errorBorder("size")} onChange={() => clearFieldError("size")} />
+								{fieldErrorText("size")}
+							</div>
+						</div>
+						<div className="grid grid-cols-2 gap-4">
+							<div className="space-y-2">
+								<Label htmlFor="color">Color</Label>
+								<Input
+									id="color"
+									name="color"
+									defaultValue={editingItem?.color}
+									placeholder="Black"
+								 aria-invalid={!!fieldErrors.color} className={errorBorder("color")} onChange={() => clearFieldError("color")} />
+								{fieldErrorText("color")}
+							</div>
+							<div className="space-y-2">
+								<Label htmlFor="itemModel">Model</Label>
+								<Input
+									id="itemModel"
+									name="itemModel"
+									defaultValue={editingItem?.itemModel}
+									placeholder="Optional"
+								/>
+							</div>
+						</div>
+						<div className="space-y-2">
+							<Label htmlFor="year">Year</Label>
+							<Input
+								id="year"
+								name="year"
+								type="number"
+								defaultValue={editingItem?.year}
+								placeholder="Year"
+							/>
+						</div>
+						<div className="space-y-2">
+							<Label htmlFor="description">Description</Label>
+							<Textarea
+								id="description"
+								name="description"
+								defaultValue={editingItem?.description}
+								placeholder="Story / listing copy shown on the product page (optional)"
+								rows={5}
+							/>
+						</div>
+					</FormSection>
+					<FormSection title="Seller &amp; drop" summary="Who it belongs to and which drop it's in" {...sectionProps("assignment")}>
+						<div className="space-y-2">
+							<Label>Seller</Label>
+							<Input
+								value={sellerSearch}
+								onChange={(event) => setSellerSearch(event.target.value)}
+								placeholder="Search sellers..."
+							/>
+							<Select
+								value={formSellerId || "none"}
+								onValueChange={(value) =>
+									setFormSellerId(value === "none" ? "" : value)
+								}>
+								<SelectTrigger>
+									<SelectValue placeholder="Select seller" />
+								</SelectTrigger>
+								<SelectContent>
+									<SelectItem value="none">No seller</SelectItem>
+									{filteredSellers.length === 0 && (
+										<SelectItem value="__none__" disabled>
+											No sellers found
+										</SelectItem>
+									)}
+									{filteredSellers.map((seller) => (
+										<SelectItem key={seller._id} value={getSellerUserId(seller)}>
+											{sellerLabelById.get(seller._id) ?? seller._id}
+										</SelectItem>
+									))}
+								</SelectContent>
+							</Select>
+						</div>
+						<div className="space-y-2">
+							<Label>Drop (optional)</Label>
+							<Select
+								value={formDropId || "none"}
+								onValueChange={(value) =>
+									setFormDropId(value === "none" ? undefined : value)
+								}>
+								<SelectTrigger>
+									<SelectValue placeholder="Select drop" />
+								</SelectTrigger>
+								<SelectContent>
+									<SelectItem value="none">No drop</SelectItem>
+									{activeDrops.map((drop) => (
+										<SelectItem key={drop._id} value={drop._id}>
+											{drop.name || drop._id}
+										</SelectItem>
+									))}
+								</SelectContent>
+							</Select>
+						</div>
+					</FormSection>
+					<FormSection title="Documents" summary="Receipts, price estimators, quotes" {...sectionProps("documents")}>
+						<div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+							<div className="space-y-2 min-w-0">
+								<Label>Receipt Photos</Label>
+								<ImageUploader
+									folder="receipts"
+									defaultUrls={formReceiptUrls}
+									onChange={setFormReceiptUrls}
+									multiple={true}
+									accept="image/jpeg,image/png,image/webp,image/heic,image/heif,application/pdf"
+									label="Upload receipts"
+								/>
+							</div>
+							<div className="space-y-2 min-w-0">
+								<Label>Price Estimators</Label>
+								<ImageUploader
+									folder="price-estimators"
+									defaultUrls={formPriceEstimatorUrls}
+									onChange={setFormPriceEstimatorUrls}
+									multiple={true}
+									accept="image/jpeg,image/png,image/webp,image/heic,image/heif,application/pdf"
+									label="Upload estimators"
+								/>
+							</div>
+						</div>
+						<div className="space-y-2">
+							<Label>Quote Documents</Label>
+							<ImageUploader
+								folder="quotes"
+								defaultUrls={formQuoteUrls}
+								onChange={setFormQuoteUrls}
+								multiple={true}
+								accept="image/jpeg,image/png,image/webp,image/heic,image/heif,application/pdf"
+								label="Upload quotes"
+							/>
+						</div>
+					</FormSection>
+					<FormSection title="Flags" summary="Approval, authentication, cleaning, photography" {...sectionProps("flags")}>
+						<div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+							<label className="flex items-center gap-2 text-sm cursor-pointer rounded-md p-2 hover:bg-muted/50">
+								<input
+									type="checkbox"
+									name="approved"
+									defaultChecked={editingItem?.approved}
+									className="h-4 w-4 rounded border-input"
+								/>
+								<span>Approved</span>
+							</label>
+							<label className="flex items-center gap-2 text-sm cursor-pointer rounded-md p-2 hover:bg-muted/50">
+								<input
+									type="checkbox"
+									name="approvedNextDrop"
+									defaultChecked={editingItem?.approvedNextDrop}
+									className="h-4 w-4 rounded border-input"
+								/>
+								<span>Approved Next Drop</span>
+							</label>
+							<label className="flex items-center gap-2 text-sm cursor-pointer rounded-md p-2 hover:bg-muted/50">
+								<input
+									type="checkbox"
+									name="authNeeded"
+									defaultChecked={editingItem?.authNeeded}
+									className="h-4 w-4 rounded border-input"
+								/>
+								<span>Authentication Needed</span>
+							</label>
+							<label className="flex items-center gap-2 text-sm cursor-pointer rounded-md p-2 hover:bg-muted/50">
+								<input
+									type="checkbox"
+									name="cleaningNeeded"
+									defaultChecked={editingItem?.cleaningNeeded}
+									className="h-4 w-4 rounded border-input"
+								/>
+								<span>Cleaning Needed</span>
+							</label>
+							<label className="flex items-center gap-2 text-sm cursor-pointer rounded-md p-2 hover:bg-muted/50 sm:col-span-2">
+								<input
+									type="checkbox"
+									name="photographed"
+									defaultChecked={editingItem?.photographed}
+									className="h-4 w-4 rounded border-input"
+								/>
+								<span>Photographed</span>
+							</label>
+						</div>
+					</FormSection>
+					<FormSection title="Authentication &amp; return" summary="Auth status, dates, return tracking" {...sectionProps("authentication")}>
+						<div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+							<div className="space-y-2">
+								<Label htmlFor="authenticationStatus">
+									Auth status
+								</Label>
+								<select
+									id="authenticationStatus"
+									name="authenticationStatus"
+									className="flex h-10 w-full rounded-md border border-input bg-background px-3 py-2 text-sm ring-offset-background focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
+									defaultValue={
+										editingItem?.authenticationStatus ?? ""
+									}>
+									<option value="">—</option>
+									<option value="pending">Pending</option>
+									<option value="authentic">Authentic</option>
+									<option value="not_authentic">Not authentic</option>
+								</select>
+							</div>
+							<div className="space-y-2">
+								<Label>Authenticated at</Label>
+								<DatePicker
+									value={formAuthenticatedAt}
+									onChange={setFormAuthenticatedAt}
+									placeholder="Select date"
+								/>
+							</div>
+							<div className="space-y-2">
+								<Label htmlFor="returnStatus">Return status</Label>
+								<select
+									id="returnStatus"
+									name="returnStatus"
+									className="flex h-10 w-full rounded-md border border-input bg-background px-3 py-2 text-sm ring-offset-background focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
+									defaultValue={editingItem?.returnStatus ?? ""}>
+									<option value="">—</option>
+									<option value="pending">Pending</option>
+									<option value="scheduled">Scheduled</option>
+									<option value="returned">Returned</option>
+									<option value="not_returned">Not returned</option>
+								</select>
+							</div>
+							<div className="space-y-2">
+								<Label>Return date</Label>
+								<DatePicker
+									value={formReturnDate}
+									onChange={setFormReturnDate}
+									placeholder="Select date"
+								/>
+							</div>
+						</div>
+					</FormSection>
+
+					<div className="sticky -bottom-6 -mx-6 space-y-3 border-t border-border bg-background px-6 py-4">
 						{formError && (
-							<div className="text-sm text-destructive rounded-md bg-destructive/10 p-2">
+							<div role="alert" className="text-sm text-destructive rounded-md bg-destructive/10 p-2">
 								{formError}
 							</div>
 						)}
-
-						{/* Step progress & navigation */}
-						<div className="flex flex-col gap-3 rounded-lg border border-border bg-muted/30 p-3">
-							<div className="flex items-center justify-between gap-2">
-								<span className="text-sm font-medium">
-									Step {formStep} of 5
-								</span>
-								<div className="flex gap-2">
-									<Button
-										type="button"
-										variant="outline"
-										size="sm"
-										disabled={formStep === 1}
-										onClick={() =>
-											setFormStep((prev) => Math.max(1, prev - 1))
-										}>
-										Back
-									</Button>
-									<Button
-										type="button"
-										variant="outline"
-										size="sm"
-										disabled={formStep === 5}
-										onClick={() =>
-											setFormStep((prev) => Math.min(5, prev + 1))
-										}>
-										Next
-									</Button>
-								</div>
-							</div>
-							<div className="flex gap-1">
-								{[1, 2, 3, 4, 5].map((step) => (
-									<button
-										key={step}
-										type="button"
-										onClick={() => setFormStep(step)}
-										className={`h-2 flex-1 rounded-full transition-colors ${
-											formStep === step
-												? "bg-primary"
-												: step < formStep
-													? "bg-primary/50"
-													: "bg-muted"
-										}`}
-										title={`Step ${step}`}
-										aria-label={`Go to step ${step}`}
-									/>
-								))}
-							</div>
-							<p className="text-xs text-muted-foreground">
-								{formStep === 1 && "Basics — Name, brand, category"}
-								{formStep === 2 && "Pricing — Price, status, quantity"}
-								{formStep === 3 && "Details — Condition, size, color"}
-								{formStep === 4 && "Assignment — Seller & drop"}
-								{formStep === 5 && "Media, flags & authentication"}
-							</p>
-						</div>
-
-						{/* Scrollable step content */}
-
-						<div className="min-h-0 max-h-[60vh] overflow-y-auto pr-1 -mr-1 space-y-4">
-							<div className={formStep !== 1 ? "hidden" : undefined}>
-								<div className="space-y-2">
-									<Label htmlFor="itemName">Item Name</Label>
-									<Input
-										id="itemName"
-										name="itemName"
-										defaultValue={editingItem?.itemName}
-										placeholder="Classic Jacket"
-									 aria-invalid={!!fieldErrors.itemName} className={errorBorder("itemName")} onChange={() => clearFieldError("itemName")} />
-										{fieldErrorText("itemName")}
-								</div>
-								<div className="space-y-2">
-									<Label>Brand</Label>
-									{brandError && (
-										<p className="text-xs text-destructive">
-											Failed to load brands: {String(brandError)}
-										</p>
-									)}
-									{brandLoading && (
-										<p className="text-xs text-muted-foreground">
-											Loading brands...
-										</p>
-									)}
-									<Input
-										value={brandSearch}
-										onChange={(e) => setBrandSearch(e.target.value)}
-										placeholder="Search brands..."
-										disabled={brandLoading}
-									/>
-									<Select
-										value={formBrand || "__placeholder__"}
-										onValueChange={(v) =>
-											{ setFormBrand(v === "__placeholder__" ? "" : v); clearFieldError("brandName"); }
-										}
-										disabled={brandLoading}>
-										<SelectTrigger className={errorBorder("brandName")}>
-											<SelectValue placeholder="Select brand" />
-										</SelectTrigger>
-											{fieldErrorText("brandName")}
-										<SelectContent>
-											<SelectItem value="__placeholder__">
-												Select brand
-											</SelectItem>
-											{brandLoading && (
-												<SelectItem value="__loading__" disabled>
-													Loading...
-												</SelectItem>
-											)}
-											{!brandLoading && filteredBrandOptions.length === 0 && (
-												<SelectItem value="__none__" disabled>
-													{brandError
-														? "Error loading brands"
-														: "No brands found"}
-												</SelectItem>
-											)}
-											{filteredBrandOptions.map((o) => (
-												<SelectItem key={o.value} value={o.value}>
-													{o.label}
-												</SelectItem>
-											))}
-										</SelectContent>
-									</Select>
-								</div>
-								<div className="grid grid-cols-2 gap-4">
-									<div className="space-y-2">
-										<Label>Category</Label>
-										<Select
-											value={formCategoryId || "__placeholder__"}
-											onValueChange={(value) => {
-												setFormCategoryId(
-													value === "__placeholder__" ? "" : value,
-												);
-												clearFieldError("category_id");
-												setFormSubCategoryId(undefined);
-											}}>
-											<SelectTrigger className={errorBorder("category_id")}>
-												<SelectValue placeholder="Select category" />
-											</SelectTrigger>
-											{fieldErrorText("category_id")}
-											<SelectContent>
-												<SelectItem value="__placeholder__">
-													Select category
-												</SelectItem>
-												{categories.length === 0 && (
-													<SelectItem value="__none__" disabled>
-														No categories found
-													</SelectItem>
-												)}
-												{categories.map((cat) => (
-													<SelectItem key={cat._id} value={cat._id}>
-														{categoryNameById.get(cat._id) ?? cat._id}
-													</SelectItem>
-												))}
-											</SelectContent>
-										</Select>
-									</div>
-									<div className="space-y-2">
-										<Label>Subcategory</Label>
-										<Select
-											value={formSubCategoryId || "none"}
-											onValueChange={(value) =>
-												setFormSubCategoryId(
-													value === "none" ? undefined : value,
-												)
-											}>
-											<SelectTrigger>
-												<SelectValue placeholder="Select subcategory" />
-											</SelectTrigger>
-											<SelectContent>
-												<SelectItem value="none">No subcategory</SelectItem>
-												{filteredSubcategories.length === 0 && (
-													<SelectItem value="__none__" disabled>
-														No subcategories found
-													</SelectItem>
-												)}
-												{filteredSubcategories.map((sub) => (
-													<SelectItem key={sub._id} value={sub._id}>
-														{subCategoryNameById.get(sub._id) ?? sub._id}
-													</SelectItem>
-												))}
-											</SelectContent>
-										</Select>
-									</div>
-								</div>
-							</div>
-
-							<div className={formStep !== 2 ? "hidden" : undefined}>
-								<p className="text-xs text-muted-foreground mb-3">
-									Whole numbers (90) or decimals (90.99) are both fine — no
-									fixed format required.
-								</p>
-								<div className="grid grid-cols-2 gap-4">
-									<div className="space-y-2">
-										<Label htmlFor="basePrice">Base Price</Label>
-										<Input
-											id="basePrice"
-											name="basePrice"
-											type="number"
-											inputMode="decimal"
-											step="any"
-											min="0"
-											defaultValue={editingItem?.basePrice}
-											placeholder="e.g. 90"
-										 aria-invalid={!!fieldErrors.basePrice} className={errorBorder("basePrice")} onChange={() => clearFieldError("basePrice")} />
-										{fieldErrorText("basePrice")}
-									</div>
-									<div className="space-y-2">
-										<Label htmlFor="saleRate">Seller share (auto)</Label>
-										<Input
-											id="saleRate"
-											value={editingItem?.saleRate ? `${editingItem.saleRate}%` : "Set on save"}
-											readOnly
-											disabled
-										/>
-										<p className="text-xs text-muted-foreground">
-											From the linked quote, else the pricing formula. Updates when the listing price changes.
-										</p>
-									</div>
-								</div>
-								<div className="grid grid-cols-2 gap-4">
-									<div className="space-y-2">
-										<Label htmlFor="status">Status</Label>
-										<Select
-											value={
-												itemStatusOptions.some((o) => o.value === formStatus)
-													? formStatus
-													: (itemStatusValues[0] ?? "available")
-											}
-											onValueChange={(value) => { setFormStatus(value); clearFieldError("itemStatus"); }}>
-											<SelectTrigger className={errorBorder("itemStatus")}>
-												<SelectValue placeholder="Select status" />
-											</SelectTrigger>
-											{fieldErrorText("itemStatus")}
-											<SelectContent>
-												{itemStatusOptions.map(({ value, label }) => (
-													<SelectItem key={value} value={value}>
-														{label}
-													</SelectItem>
-												))}
-											</SelectContent>
-										</Select>
-									</div>
-									<div className="space-y-2">
-										<Label htmlFor="quantity">Quantity</Label>
-										<Input
-											id="quantity"
-											name="quantity"
-											type="number"
-											min="1"
-											step="1"
-											defaultValue={editingItem?.quantity}
-											placeholder="e.g. 3"
-										 aria-invalid={!!fieldErrors.quantity} className={errorBorder("quantity")} onChange={() => clearFieldError("quantity")} />
-										{fieldErrorText("quantity")}
-									</div>
-								</div>
-								<div className="space-y-2 max-w-xs">
-									<Label htmlFor="listingPrice">Listing price</Label>
-									<Input
-										id="listingPrice"
-										name="listingPrice"
-										type="number"
-										inputMode="decimal"
-										step="any"
-										min="0"
-										defaultValue={editingItem?.listingPrice ?? ""}
-										placeholder="e.g. 90"
-									 aria-invalid={!!fieldErrors.listingPrice} className={errorBorder("listingPrice")} onChange={() => clearFieldError("listingPrice")} />
-										{fieldErrorText("listingPrice")}
-								</div>
-							</div>
-
-							<div className={formStep !== 3 ? "hidden" : undefined}>
-								<div className="grid grid-cols-2 gap-4">
-									<div className="space-y-2">
-										<Label htmlFor="condition">Condition</Label>
-										<Select
-											value={
-												itemConditionOptions.some(
-													(o) => o.value === formCondition,
-												)
-													? formCondition
-													: (itemConditionValues[0] ?? "gently_used")
-											}
-											onValueChange={(value) => { setFormCondition(value); clearFieldError("condition"); }}>
-											<SelectTrigger className={errorBorder("condition")}>
-												<SelectValue placeholder="Select condition" />
-											</SelectTrigger>
-											{fieldErrorText("condition")}
-											<SelectContent>
-												{itemConditionOptions.map(({ value, label }) => (
-													<SelectItem key={value} value={value}>
-														{label}
-													</SelectItem>
-												))}
-											</SelectContent>
-										</Select>
-									</div>
-									<div className="space-y-2">
-										<Label htmlFor="size">Size</Label>
-										<Input
-											id="size"
-											name="size"
-											defaultValue={editingItem?.size}
-											placeholder="M"
-										 aria-invalid={!!fieldErrors.size} className={errorBorder("size")} onChange={() => clearFieldError("size")} />
-										{fieldErrorText("size")}
-									</div>
-								</div>
-								<div className="grid grid-cols-2 gap-4">
-									<div className="space-y-2">
-										<Label htmlFor="color">Color</Label>
-										<Input
-											id="color"
-											name="color"
-											defaultValue={editingItem?.color}
-											placeholder="Black"
-										 aria-invalid={!!fieldErrors.color} className={errorBorder("color")} onChange={() => clearFieldError("color")} />
-										{fieldErrorText("color")}
-									</div>
-									<div className="space-y-2">
-										<Label htmlFor="itemModel">Model</Label>
-										<Input
-											id="itemModel"
-											name="itemModel"
-											defaultValue={editingItem?.itemModel}
-											placeholder="Optional"
-										/>
-									</div>
-								</div>
-								<div className="space-y-2">
-									<Label htmlFor="year">Year</Label>
-									<Input
-										id="year"
-										name="year"
-										type="number"
-										defaultValue={editingItem?.year}
-										placeholder="Year"
-									/>
-								</div>
-								<div className="space-y-2">
-									<Label htmlFor="description">Description</Label>
-									<Textarea
-										id="description"
-										name="description"
-										defaultValue={editingItem?.description}
-										placeholder="Story / listing copy shown on the product page (optional)"
-										rows={5}
-									/>
-								</div>
-							</div>
-
-							<div className={formStep !== 4 ? "hidden" : undefined}>
-								<div className="space-y-2">
-									<Label>Seller</Label>
-									<Input
-										value={sellerSearch}
-										onChange={(event) => setSellerSearch(event.target.value)}
-										placeholder="Search sellers..."
-									/>
-									<Select
-										value={formSellerId || "none"}
-										onValueChange={(value) =>
-											setFormSellerId(value === "none" ? "" : value)
-										}>
-										<SelectTrigger>
-											<SelectValue placeholder="Select seller" />
-										</SelectTrigger>
-										<SelectContent>
-											<SelectItem value="none">No seller</SelectItem>
-											{filteredSellers.length === 0 && (
-												<SelectItem value="__none__" disabled>
-													No sellers found
-												</SelectItem>
-											)}
-											{filteredSellers.map((seller) => (
-												<SelectItem key={seller._id} value={getSellerUserId(seller)}>
-													{sellerLabelById.get(seller._id) ?? seller._id}
-												</SelectItem>
-											))}
-										</SelectContent>
-									</Select>
-								</div>
-								<div className="space-y-2">
-									<Label>Drop (optional)</Label>
-									<Select
-										value={formDropId || "none"}
-										onValueChange={(value) =>
-											setFormDropId(value === "none" ? undefined : value)
-										}>
-										<SelectTrigger>
-											<SelectValue placeholder="Select drop" />
-										</SelectTrigger>
-										<SelectContent>
-											<SelectItem value="none">No drop</SelectItem>
-											{activeDrops.map((drop) => (
-												<SelectItem key={drop._id} value={drop._id}>
-													{drop.name || drop._id}
-												</SelectItem>
-											))}
-										</SelectContent>
-									</Select>
-								</div>
-							</div>
-
-							<div className={formStep !== 5 ? "hidden" : undefined}>
-								<p className="text-sm font-medium text-muted-foreground mb-3">
-									Step 5: Media, flags & authentication
-								</p>
-
-								{/* Section 1: Media & URLs */}
-								<Card className="mb-4">
-									<CardHeader className="py-3 px-4">
-										<CardTitle className="text-base">Media & URLs</CardTitle>
-										<p className="text-xs text-muted-foreground mt-0.5">
-											Upload images or PDFs directly to Cloudinary.
-										</p>
-									</CardHeader>
-									<CardContent className="pt-0 px-4 pb-4 space-y-4">
-										<div className="space-y-2">
-											<Label>Item Images <span className="text-destructive">*</span></Label>
-											<ImageUploader
-												folder="items"
-												defaultUrls={formImageUrls}
-												onChange={(urls) => {
-													setFormImageUrls(urls);
-													clearFieldError("imageUrls");
-													if (formMainImageUrl && !urls.includes(formMainImageUrl)) {
-														setFormMainImageUrl(urls[0] ?? "");
-													}
-												}}
-												multiple={true}
-												accept="image/jpeg,image/png,image/webp,image/gif,image/heic,image/heif"
-												label="Upload images"
-											/>
-												{fieldErrorText("imageUrls")}
-											{formImageUrls.length > 1 && (
-												<div className="space-y-1.5">
-													<p className="text-xs text-muted-foreground">Tap an image to set it as the cover photo</p>
-													<div className="flex flex-wrap gap-2">
-														{formImageUrls.map((url) => {
-															const isMain = (formMainImageUrl || formImageUrls[0]) === url;
-															return (
-																<button
-																	key={url}
-																	type="button"
-																	onClick={() => setFormMainImageUrl(url)}
-																	className={`relative w-16 h-16 rounded-md overflow-hidden border-2 transition-all ${isMain ? "border-primary ring-2 ring-primary/30" : "border-border opacity-60 hover:opacity-100"}`}
-																>
-																	<img src={url} className="w-full h-full object-cover" />
-																	{isMain && (
-																		<span className="absolute bottom-0 left-0 right-0 bg-primary text-primary-foreground text-[9px] text-center py-0.5">COVER</span>
-																	)}
-																</button>
-															);
-														})}
-													</div>
-												</div>
-											)}
-										</div>
-										<div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-											<div className="space-y-2 min-w-0">
-												<Label>Receipt Photos</Label>
-												<ImageUploader
-													folder="receipts"
-													defaultUrls={formReceiptUrls}
-													onChange={setFormReceiptUrls}
-													multiple={true}
-													accept="image/jpeg,image/png,image/webp,image/heic,image/heif,application/pdf"
-													label="Upload receipts"
-												/>
-											</div>
-											<div className="space-y-2 min-w-0">
-												<Label>Price Estimators</Label>
-												<ImageUploader
-													folder="price-estimators"
-													defaultUrls={formPriceEstimatorUrls}
-													onChange={setFormPriceEstimatorUrls}
-													multiple={true}
-													accept="image/jpeg,image/png,image/webp,image/heic,image/heif,application/pdf"
-													label="Upload estimators"
-												/>
-											</div>
-										</div>
-										<div className="space-y-2">
-											<Label>Quote Documents</Label>
-											<ImageUploader
-												folder="quotes"
-												defaultUrls={formQuoteUrls}
-												onChange={setFormQuoteUrls}
-												multiple={true}
-												accept="image/jpeg,image/png,image/webp,image/heic,image/heif,application/pdf"
-												label="Upload quotes"
-											/>
-										</div>
-									</CardContent>
-								</Card>
-
-								{/* Section 2: Flags */}
-								<Card className="mb-4">
-									<CardHeader className="py-3 px-4">
-										<CardTitle className="text-base">Flags</CardTitle>
-										<p className="text-xs text-muted-foreground mt-0.5">
-											Approval, authentication, cleaning, photography
-										</p>
-									</CardHeader>
-									<CardContent className="pt-0 px-4 pb-4">
-										<div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-											<label className="flex items-center gap-2 text-sm cursor-pointer rounded-md p-2 hover:bg-muted/50">
-												<input
-													type="checkbox"
-													name="approved"
-													defaultChecked={editingItem?.approved}
-													className="h-4 w-4 rounded border-input"
-												/>
-												<span>Approved</span>
-											</label>
-											<label className="flex items-center gap-2 text-sm cursor-pointer rounded-md p-2 hover:bg-muted/50">
-												<input
-													type="checkbox"
-													name="approvedNextDrop"
-													defaultChecked={editingItem?.approvedNextDrop}
-													className="h-4 w-4 rounded border-input"
-												/>
-												<span>Approved Next Drop</span>
-											</label>
-											<label className="flex items-center gap-2 text-sm cursor-pointer rounded-md p-2 hover:bg-muted/50">
-												<input
-													type="checkbox"
-													name="authNeeded"
-													defaultChecked={editingItem?.authNeeded}
-													className="h-4 w-4 rounded border-input"
-												/>
-												<span>Authentication Needed</span>
-											</label>
-											<label className="flex items-center gap-2 text-sm cursor-pointer rounded-md p-2 hover:bg-muted/50">
-												<input
-													type="checkbox"
-													name="cleaningNeeded"
-													defaultChecked={editingItem?.cleaningNeeded}
-													className="h-4 w-4 rounded border-input"
-												/>
-												<span>Cleaning Needed</span>
-											</label>
-											<label className="flex items-center gap-2 text-sm cursor-pointer rounded-md p-2 hover:bg-muted/50 sm:col-span-2">
-												<input
-													type="checkbox"
-													name="photographed"
-													defaultChecked={editingItem?.photographed}
-													className="h-4 w-4 rounded border-input"
-												/>
-												<span>Photographed</span>
-											</label>
-										</div>
-									</CardContent>
-								</Card>
-
-								{/* Section 3: Authentication & return */}
-								<Card>
-									<CardHeader className="py-3 px-4">
-										<CardTitle className="text-base">
-											Authentication & return
-										</CardTitle>
-										<p className="text-xs text-muted-foreground mt-0.5">
-											Auth status, dates, return tracking
-										</p>
-									</CardHeader>
-									<CardContent className="pt-0 px-4 pb-4">
-										<div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-											<div className="space-y-2">
-												<Label htmlFor="authenticationStatus">
-													Auth status
-												</Label>
-												<select
-													id="authenticationStatus"
-													name="authenticationStatus"
-													className="flex h-10 w-full rounded-md border border-input bg-background px-3 py-2 text-sm ring-offset-background focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
-													defaultValue={
-														editingItem?.authenticationStatus ?? ""
-													}>
-													<option value="">—</option>
-													<option value="pending">Pending</option>
-													<option value="authentic">Authentic</option>
-													<option value="not_authentic">Not authentic</option>
-												</select>
-											</div>
-											<div className="space-y-2">
-												<Label>Authenticated at</Label>
-												<DatePicker
-													value={formAuthenticatedAt}
-													onChange={setFormAuthenticatedAt}
-													placeholder="Select date"
-												/>
-											</div>
-											<div className="space-y-2">
-												<Label htmlFor="returnStatus">Return status</Label>
-												<select
-													id="returnStatus"
-													name="returnStatus"
-													className="flex h-10 w-full rounded-md border border-input bg-background px-3 py-2 text-sm ring-offset-background focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
-													defaultValue={editingItem?.returnStatus ?? ""}>
-													<option value="">—</option>
-													<option value="pending">Pending</option>
-													<option value="scheduled">Scheduled</option>
-													<option value="returned">Returned</option>
-													<option value="not_returned">Not returned</option>
-												</select>
-											</div>
-											<div className="space-y-2">
-												<Label>Return date</Label>
-												<DatePicker
-													value={formReturnDate}
-													onChange={setFormReturnDate}
-													placeholder="Select date"
-												/>
-											</div>
-										</div>
-									</CardContent>
-								</Card>
-							</div>
-						</div>
-
-						<div className="flex gap-3 pt-4 border-t border-border shrink-0">
-							<Button
-								type="button"
-								variant="outline"
-								className="flex-1"
-								onClick={() => {
-									setShowForm(false);
-									setEditingItem(null);
-									setFormAuthenticatedAt(undefined);
-									setFormReturnDate(undefined);
-									setFormSellerId("");
-									setSellerSearch("");
-									setFormCategoryId("");
-									setFormSubCategoryId(undefined);
-									setFormBrand("");
-									setBrandSearch("");
-									setFormStep(1);
-								}}>
+						<div className="flex gap-3">
+							<Button type="button" variant="outline" className="flex-1" onClick={closeForm}>
 								Cancel
 							</Button>
 							<Button type="submit" className="flex-1">
 								{editingItem ? "Save Changes" : "Add Item"}
 							</Button>
 						</div>
-					</>
+					</div>
 				</form>
 			</DetailPanel>
 		</AdminLayout>

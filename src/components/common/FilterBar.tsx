@@ -1,3 +1,4 @@
+import type { ReactNode } from "react";
 import {
 	Select,
 	SelectContent,
@@ -22,14 +23,20 @@ interface FilterBarProps {
 	}[];
 	onFilterChange: (key: string, value: string | undefined) => void;
 	onClearAll?: () => void;
+	/** Extra controls shown after the dropdown filters. */
+	children?: ReactNode;
+	/** Set when a control in `children` is active, so "Clear all" shows. */
+	hasExtraFilters?: boolean;
 }
 
 export function FilterBar({
 	filters,
 	onFilterChange,
 	onClearAll,
+	children,
+	hasExtraFilters = false,
 }: FilterBarProps) {
-	const hasActiveFilters = filters.some((f) => f.value);
+	const hasActiveFilters = hasExtraFilters || filters.some((f) => f.value);
 
 	return (
 		<div className="flex flex-wrap items-center gap-3 p-4 bg-muted/30 rounded-lg">
@@ -80,6 +87,7 @@ export function FilterBar({
 					</Select>
 				</div>
 			))}
+			{children}
 			{hasActiveFilters && onClearAll && (
 				<Button
 					variant="ghost"
