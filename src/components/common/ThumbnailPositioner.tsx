@@ -2,6 +2,7 @@ import { useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Slider } from "@/components/ui/slider";
 import {
+	DEFAULT_POSITION,
 	THUMBNAIL_RATIO,
 	canPositionThumbnail,
 	getThumbnailArea,
@@ -56,9 +57,15 @@ export function ThumbnailPositioner({
 			y: Math.round(clamp(centreY - h / 2, 0, natural!.h - h)),
 		};
 	};
-	const area = natural
-		? (getThumbnailArea(value, cover) ?? areaFor(1, natural.w / 2, natural.h / 2))
-		: null;
+	const defaultArea = (): ThumbnailArea => {
+		const full = areaFor(1, 0, 0);
+		return {
+			...full,
+			x: Math.round((natural!.w - full.w) * DEFAULT_POSITION.x),
+			y: Math.round((natural!.h - full.h) * DEFAULT_POSITION.y),
+		};
+	};
+	const area = natural ? (getThumbnailArea(value, cover) ?? defaultArea()) : null;
 	const zoom = area ? clamp(maxW / area.w, 1, MAX_ZOOM) : 1;
 
 	const commit = (next: ThumbnailArea) => onChange(withThumbnailArea(cover, next));
@@ -139,7 +146,14 @@ export function ThumbnailPositioner({
 				</div>
 				{neighbours.map(({ id, url }) => (
 					<div key={id} className={FRAME} style={frameStyle}>
-						<img src={url} alt="" className="h-full w-full object-cover" />
+						<img
+							src={url}
+							alt=""
+							className="h-full w-full object-cover"
+							style={{
+								objectPosition: `${DEFAULT_POSITION.x * 100}% ${DEFAULT_POSITION.y * 100}%`,
+							}}
+						/>
 					</div>
 				))}
 			</div>
