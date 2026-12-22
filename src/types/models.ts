@@ -392,10 +392,13 @@ export interface EmailImageSlot {
 	slug: string;
 	label: string;
 	group: string;
-	/** Effective URL in use (admin override if set, otherwise the default). */
+	/** Effective URL in use (admin override if set, otherwise the default). May be
+	 *  empty for a slot that falls back to dynamic content (e.g. the drop email). */
 	url: string;
 	/** true when an admin override is in effect (not the built-in default). */
 	isCustom: boolean;
+	/** false for a slot with no override and no static default (dynamic slot). */
+	hasImage: boolean;
 }
 
 export interface NewsletterSubscriber {

@@ -460,17 +460,22 @@ export default function ItemsPage() {
 		{
 			key: "basePrice",
 			header: "Pricing",
-			render: (item) => (
-				<div>
-					<p className="font-medium text-foreground">
-						KD{" "}
-						{typeof item.basePrice === "string"
-							? Number(item.basePrice).toLocaleString()
-							: String(item.basePrice)}
-					</p>
-					<p className="text-sm text-muted-foreground">Seller {item.saleRate}%</p>
-				</div>
-			),
+			render: (item) => {
+				const fmt = (v: unknown) =>
+					v == null || v === "" ? null : Number(v).toLocaleString();
+				const listing = fmt(item.listingPrice);
+				const base = fmt(item.basePrice);
+				return (
+					<div>
+						<p className="font-medium text-foreground">
+							{listing != null ? `KD ${listing}` : "—"}
+						</p>
+						<p className="text-sm text-muted-foreground">
+							{base != null ? `Base KD ${base} · ` : ""}Seller {item.saleRate}%
+						</p>
+					</div>
+				);
+			},
 		},
 		{
 			key: "condition",

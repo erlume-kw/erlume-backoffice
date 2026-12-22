@@ -66,11 +66,20 @@ function SlotCard({
 	return (
 		<div className="flex flex-col gap-2 rounded-lg border border-border p-3">
 			<div className="relative">
-				<img
-					src={slot.url}
-					alt={slot.label}
-					className="aspect-square w-full rounded-md border border-border bg-muted object-cover"
-				/>
+				{slot.url ? (
+					<img
+						src={slot.url}
+						alt={slot.label}
+						className="aspect-square w-full rounded-md border border-border bg-muted object-cover"
+					/>
+				) : (
+					<div className="flex aspect-square w-full flex-col items-center justify-center gap-1 rounded-md border border-dashed border-border bg-muted/40 p-2 text-center">
+						<Images className="h-5 w-5 text-muted-foreground" />
+						<span className="text-[10px] leading-tight text-muted-foreground">
+							Auto — uses the drop's own bags
+						</span>
+					</div>
+				)}
 				{busy && (
 					<div className="absolute inset-0 flex items-center justify-center rounded-md bg-background/60">
 						<Loader2 className="h-6 w-6 animate-spin text-muted-foreground" />
@@ -85,7 +94,7 @@ function SlotCard({
 							? "bg-primary/10 text-primary"
 							: "bg-muted text-muted-foreground"
 					}`}>
-					{slot.isCustom ? "Custom" : "Default"}
+					{slot.isCustom ? "Custom" : slot.hasImage ? "Default" : "Auto"}
 				</span>
 			</div>
 			<div className="flex items-center gap-2">

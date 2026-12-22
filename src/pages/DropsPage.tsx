@@ -31,9 +31,28 @@ import {
 } from "@/components/ui/alert-dialog";
 import { restApi } from "@/lib/rest-client";
 import { getEnumOptions, getEnumValues } from "@/lib/enums";
-import { toLocalDateString } from "@/lib/utils";
 import { useResourceList } from "@/hooks/use-resource-list";
 import { useNotice } from "@/components/common/NoticeDialog";
+
+const DEFAULT_RELEASE_TIME = "12:00";
+
+/** "HH:MM" (local) from a Date, for the time input. */
+function toLocalTimeString(date: Date): string {
+	return `${String(date.getHours()).padStart(2, "0")}:${String(date.getMinutes()).padStart(2, "0")}`;
+}
+
+/** Combine a picked date with a "HH:MM" time into one local Date. */
+function combineDateTime(date: Date, time: string): Date {
+	const [h, m] = time.split(":").map((n) => Number(n));
+	const d = new Date(date);
+	d.setHours(Number.isFinite(h) ? h : 0, Number.isFinite(m) ? m : 0, 0, 0);
+	return d;
+}
+
+/** Date + time for display, e.g. "Jan 15, 2026, 12:00 PM". */
+function formatReleaseDateTime(value: string | Date): string {
+	return new Date(value).toLocaleString([], { dateStyle: "medium", timeStyle: "short" });
+}
 
 export default function DropsPage() {
 	const { confirm, notify } = useNotice();
@@ -42,6 +61,7 @@ export default function DropsPage() {
 	const [showForm, setShowForm] = useState(false);
 	const [editingDrop, setEditingDrop] = useState<Drop | null>(null);
 	const [formReleaseDate, setFormReleaseDate] = useState<Date | undefined>(undefined);
+	const [formReleaseTime, setFormReleaseTime] = useState<string>(DEFAULT_RELEASE_TIME);
 	const [formError, setFormError] = useState<string | null>(null);
 	const [formBannerUrl, setFormBannerUrl] = useState<string[]>([]);
 
@@ -342,7 +362,7 @@ export default function DropsPage() {
 			header: "Release Date",
 			render: (drop) => (
 				<span className="text-muted-foreground">
-					{new Date(drop.releaseDate).toLocaleDateString()}
+					{formatReleaseDateTime(drop.releaseDate)}
 				</span>
 			),
 		},
@@ -352,6 +372,7 @@ export default function DropsPage() {
 	const openEditForm = async (drop: Drop) => {
 		setEditingDrop(drop);
 		setFormReleaseDate(drop.releaseDate ? new Date(drop.releaseDate) : undefined);
+		setFormReleaseTime(drop.releaseDate ? toLocalTimeString(new Date(drop.releaseDate)) : DEFAULT_RELEASE_TIME);
 		setFormBannerUrl(drop.bannerImageUrl ? [drop.bannerImageUrl] : []);
 		setFormError(null);
 		setItemSearch("");
@@ -370,6 +391,7 @@ export default function DropsPage() {
 	const openCreateForm = () => {
 		setEditingDrop(null);
 		setFormReleaseDate(undefined);
+		setFormReleaseTime(DEFAULT_RELEASE_TIME);
 		setFormBannerUrl([]);
 		setSelectedItemIds([]);
 		setOriginalDropItemIds([]);
@@ -382,6 +404,7 @@ export default function DropsPage() {
 		setShowForm(false);
 		setEditingDrop(null);
 		setFormReleaseDate(undefined);
+		setFormReleaseTime(DEFAULT_RELEASE_TIME);
 		setFormBannerUrl([]);
 		setSelectedItemIds([]);
 		setOriginalDropItemIds([]);
@@ -443,7 +466,7 @@ export default function DropsPage() {
 			nameAr: String(formData.get("nameAr") || ""),
 			description: String(formData.get("description") || ""),
 			descriptionAr: String(formData.get("descriptionAr") || ""),
-			releaseDate: formReleaseDate ? toLocalDateString(formReleaseDate) : "",
+			releaseDate: formReleaseDate ? combineDateTime(formReleaseDate, formReleaseTime).toISOString() : "",
 			status: String(formData.get("status") || "upcoming"),
 			bannerImageUrl: formBannerUrl[0] ?? undefined,
 		};
@@ -581,7 +604,7 @@ export default function DropsPage() {
 									</span>
 								</div>
 								<p className="font-medium">
-									{new Date(selectedDrop.releaseDate).toLocaleDateString()}
+									{formatReleaseDateTime(selectedDrop.releaseDate)}
 								</p>
 							</div>
 							<div className="p-3 bg-muted/30 rounded-lg col-span-2">
@@ -759,12 +782,23 @@ export default function DropsPage() {
 					</div>
 					<div className="grid grid-cols-2 gap-4">
 						<div className="space-y-2">
-							<Label>Release date</Label>
-							<DatePicker
-								value={formReleaseDate}
-								onChange={setFormReleaseDate}
-								placeholder="Select date"
-							/>
+							<Label>Release date &amp; time</Label>
+							<div className="flex gap-2">
+								<div className="flex-1">
+									<DatePicker
+										value={formReleaseDate}
+										onChange={setFormReleaseDate}
+										placeholder="Select date"
+									/>
+								</div>
+								<Input
+									type="time"
+									value={formReleaseTime}
+									onChange={(e) => setFormReleaseTime(e.target.value)}
+									className="w-[7.5rem]"
+									aria-label="Release time"
+								/>
+							</div>
 						</div>
 						<div className="space-y-2">
 							<Label htmlFor="status">Status</Label>
