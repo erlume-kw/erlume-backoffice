@@ -21,6 +21,7 @@ import {
 	Briefcase,
 	Truck,
 	Mail,
+	Images,
 	ShieldCheck,
 	History,
 	Calculator,
@@ -55,6 +56,7 @@ const navigation = [
 	{ name: "Reviews", href: "/reviews", icon: Star },
 	{ name: "Delivery", href: "/shipping", icon: Truck },
 	{ name: "Newsletter", href: "/newsletter", icon: Mail },
+	{ name: "Email Images", href: "/email-images", icon: Images },
 	{ name: "Policy Update", href: "/policy-update", icon: ShieldCheck },
 	{ name: "Logs", href: "/logs", icon: History },
 ];

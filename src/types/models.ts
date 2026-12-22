@@ -387,6 +387,17 @@ export interface DeliverySetting {
 	updatedAt?: string;
 }
 
+/** One editable product-photo slot used inside outgoing emails. */
+export interface EmailImageSlot {
+	slug: string;
+	label: string;
+	group: string;
+	/** Effective URL in use (admin override if set, otherwise the default). */
+	url: string;
+	/** true when an admin override is in effect (not the built-in default). */
+	isCustom: boolean;
+}
+
 export interface NewsletterSubscriber {
 	_id: string;
 	email: string;

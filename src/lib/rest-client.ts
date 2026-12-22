@@ -18,6 +18,7 @@ import type {
 	Sale,
 	ShippingMethod,
 	DeliverySetting,
+	EmailImageSlot,
 	SubCategory,
 	Transaction,
 } from "@/types/models";
@@ -611,6 +612,24 @@ export const restApi = {
 				method: "PUT",
 				body: JSON.stringify(data),
 			}),
+	},
+	// Product photos embedded in outgoing emails (e.g. the welcome email's
+	// "past favorites" strip). Each slot has a built-in default; uploading a new
+	// image overrides it. The file itself is uploaded via uploadFile(); these
+	// methods set/clear which URL each slot uses.
+	emailImages: {
+		getAll: () =>
+			apiRequest<{ images: EmailImageSlot[] }>(endpoints.emailImages),
+		update: (slug: string, url: string) =>
+			apiRequest<{ images: EmailImageSlot[]; image: EmailImageSlot }>(
+				`${endpoints.emailImages}/${slug}`,
+				{ method: "PUT", body: JSON.stringify({ url }) },
+			),
+		reset: (slug: string) =>
+			apiRequest<{ images: EmailImageSlot[]; image: EmailImageSlot }>(
+				`${endpoints.emailImages}/${slug}`,
+				{ method: "DELETE" },
+			),
 	},
 	newsletter: {
 		getAll: (includeInactive?: boolean) =>

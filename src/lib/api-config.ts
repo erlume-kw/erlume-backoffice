@@ -93,6 +93,7 @@ export const endpoints = {
 	enums: `${API_BASE_URL}/enums`,
 	shipping: `${API_BASE_URL}/shipping`,
 	newsletter: `${API_BASE_URL}/newsletter`,
+	emailImages: `${API_BASE_URL}/email-images`,
 	auditLogs: `${API_BASE_URL}/audit-logs`,
 	/** GET /api/pricing-tool/quotes — consignment quote records (admin only) */
 	quotes: `${API_BASE_URL}/pricing-tool/quotes`,
