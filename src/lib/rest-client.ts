@@ -766,6 +766,32 @@ export async function uploadFile(
 	return { url: data.url, publicId: data.publicId };
 }
 
+/**
+ * Bake a cropped thumbnail cover on the backend (R2). Crops the exact pixel
+ * rectangle `area` out of `sourceUrl` and returns the stored cover URL. Used
+ * when the first photo lives on R2/Cloudflare, where a crop can't be expressed
+ * in the URL the way Cloudinary does it.
+ */
+export async function bakeThumbnail(
+	sourceUrl: string,
+	area: { x: number; y: number; w: number; h: number },
+): Promise<string> {
+	const token = getToken();
+	const res = await fetch(`${API_BASE_URL}/upload/thumbnail`, {
+		method: "POST",
+		headers: {
+			"Content-Type": "application/json",
+			...(token ? { Authorization: `Bearer ${token}` } : {}),
+		},
+		body: JSON.stringify({ sourceUrl, area }),
+	});
+	const data = await res.json();
+	if (!res.ok || !data.url) {
+		throw new Error(data.error || "Thumbnail generation failed");
+	}
+	return data.url as string;
+}
+
 // Export ApiError for use in pages/components
 export { ApiError } from "./api-errors";
 export type { ValidationErrorDetail, ApiErrorResponse } from "./api-errors";

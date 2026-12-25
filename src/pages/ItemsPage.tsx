@@ -35,10 +35,10 @@ import {
 } from "@/components/ui/collapsible";
 import { DatePicker } from "@/components/ui/date-picker";
 import { ChevronDown, Tag } from "lucide-react";
-import { restApi } from "@/lib/rest-client";
+import { restApi, bakeThumbnail } from "@/lib/rest-client";
 import { formatApiError, getFieldErrors } from "@/lib/error-utils";
 import { toLocalDateString } from "@/lib/utils";
-import { getItemThumbnail, getThumbnailArea } from "@/lib/item-image";
+import { getItemThumbnail, getThumbnailArea, storedToEditing, editingToStored } from "@/lib/item-image";
 import { getEnumOptions, getEnumValues } from "@/lib/enums";
 import { useResourceList } from "@/hooks/use-resource-list";
 
@@ -664,13 +664,10 @@ export default function ItemsPage() {
 		const quoteUrls = formQuoteUrls;
 
 		// The cover is always the first photo, positioned if an adjustment was made.
+		// R2 covers are baked on the backend here (one crop render); Cloudinary
+		// covers keep their on-the-fly crop URL.
 		const cover = imageUrls[0];
-		const positioned = getThumbnailArea(formThumbnailUrl, cover) !== null;
-		const mainImageUrl = positioned
-			? formThumbnailUrl
-			: /^https?:\/\//.test(cover ?? "")
-				? cover
-				: undefined;
+		const mainImageUrl = await editingToStored(formThumbnailUrl, cover, bakeThumbnail);
 
 		const itemNameVal = String(formData.get("itemName") || "").trim();
 		const brandNameVal = (
@@ -824,9 +821,7 @@ export default function ItemsPage() {
 		setFormBrand(item?.brandName ?? "");
 		setBrandSearch("");
 		setFormImageUrls(item?.imageUrls ?? []);
-		setFormThumbnailUrl(
-			getThumbnailArea(item?.mainImageUrl, item?.imageUrls?.[0]) ? item!.mainImageUrl! : "",
-		);
+		setFormThumbnailUrl(storedToEditing(item?.mainImageUrl, item?.imageUrls?.[0]));
 		setFormReceiptUrls(item?.receiptPhotoUrls ?? []);
 		setFormPriceEstimatorUrls(item?.priceEstimatorUrls ?? []);
 		setFormQuoteUrls(item?.quoteUrls ?? []);
