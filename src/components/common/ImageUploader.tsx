@@ -25,7 +25,8 @@ interface ImageUploaderProps {
 }
 
 function isImage(url: string) {
-	return /\.(jpe?g|png|webp|gif|avif|heic|heif)(\?|$)/i.test(url) ||
+	// Tolerate a trailing query (?…) or fragment (#ox=…) after the extension.
+	return /\.(jpe?g|png|webp|gif|avif|heic|heif)(\?|#|$)/i.test(url) ||
 		url.includes("res.cloudinary.com");
 }
 
