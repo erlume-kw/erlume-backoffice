@@ -2,6 +2,7 @@ import { useRef, useState } from "react";
 import { Upload, X, Loader2, FileText, Link } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { Slider } from "@/components/ui/slider";
 import { uploadFile, type UploadFolder } from "@/lib/rest-client";
 import { cn } from "@/lib/utils";
 
@@ -12,11 +13,37 @@ interface ImageUploaderProps {
 	multiple?: boolean;
 	accept?: string;
 	label?: string;
+	/**
+	 * When set, show a per-image horizontal framing control (a slider) whose
+	 * preview is this aspect ratio — the shape the website's product-page crop
+	 * uses on mobile. The chosen position is stored on each URL as an `#ox=NN`
+	 * fragment (object-position X %, 0–100); the browser ignores the fragment,
+	 * and it travels with the URL through reordering/removal. 50 (centre) stores
+	 * nothing. Keep in step with the storefront MobileCarousel frame.
+	 */
+	cropAspect?: number;
 }
 
 function isImage(url: string) {
 	return /\.(jpe?g|png|webp|gif|avif|heic|heif)(\?|$)/i.test(url) ||
 		url.includes("res.cloudinary.com");
+}
+
+// ─── Per-image horizontal framing (#ox=NN) ───────────────────────────────────
+const OX_FRAGMENT = /#ox=(\d{1,3})$/;
+/** The stored object-position X % for a gallery URL (default 50 = centred). */
+function getOffsetX(url: string): number {
+	const m = url.match(OX_FRAGMENT);
+	return m ? Math.min(100, Math.max(0, Number(m[1]))) : 50;
+}
+/** The URL without its framing fragment (its plain, servable form). */
+function stripOffsetX(url: string): string {
+	return url.replace(OX_FRAGMENT, "");
+}
+/** Set/clear the framing fragment; centre (50) stores nothing. */
+function withOffsetX(url: string, pct: number): string {
+	const clamped = Math.round(Math.min(100, Math.max(0, pct)));
+	return clamped === 50 ? stripOffsetX(url) : `${stripOffsetX(url)}#ox=${clamped}`;
 }
 
 export default function ImageUploader({
@@ -26,6 +53,7 @@ export default function ImageUploader({
 	multiple = true,
 	accept = "image/jpeg,image/png,image/webp,image/gif,application/pdf",
 	label = "Upload files",
+	cropAspect,
 }: ImageUploaderProps) {
 	const [urls, setUrls] = useState<string[]>(defaultUrls);
 	const [uploading, setUploading] = useState(false);
@@ -77,6 +105,12 @@ export default function ImageUploader({
 
 	const remove = (index: number) => {
 		const updated = urls.filter((_, i) => i !== index);
+		setUrls(updated);
+		onChange(updated);
+	};
+
+	const setOffsetX = (index: number, pct: number) => {
+		const updated = urls.map((u, i) => (i === index ? withOffsetX(u, pct) : u));
 		setUrls(updated);
 		onChange(updated);
 	};
@@ -134,6 +168,47 @@ export default function ImageUploader({
 						<p className="text-[11px] text-muted-foreground">Drag to reorder — the first image is the cover.</p>
 					)}
 				</>
+			)}
+
+			{/* Per-image horizontal framing for the product-page crop */}
+			{cropAspect && urls.some(isImage) && (
+				<div className="space-y-2 rounded-md border border-border/60 bg-muted/30 p-3">
+					<p className="text-[11px] text-muted-foreground">
+						Detail framing — slide each photo so the bag sits centred in the product-page crop. The full photo is still shown on desktop; this only moves the mobile crop left/right.
+					</p>
+					<div className="flex flex-wrap gap-4">
+						{urls.map((url, i) =>
+							isImage(url) ? (
+								<div key={url + i} className="space-y-1.5">
+									<div
+										className="relative w-[110px] overflow-hidden rounded-md border border-border bg-muted"
+										style={{ aspectRatio: String(cropAspect) }}>
+										<img
+											src={stripOffsetX(url)}
+											alt={`frame-${i}`}
+											className="h-full w-full object-cover"
+											style={{ objectPosition: `${getOffsetX(url)}% 50%` }}
+										/>
+										{i === 0 && (
+											<span className="absolute bottom-0 inset-x-0 bg-primary/80 text-primary-foreground text-[9px] font-medium text-center py-0.5">
+												Cover
+											</span>
+										)}
+									</div>
+									<Slider
+										aria-label={`Horizontal position for image ${i + 1}`}
+										min={0}
+										max={100}
+										step={1}
+										value={[getOffsetX(url)]}
+										onValueChange={([v]) => setOffsetX(i, v)}
+										className="w-[110px]"
+									/>
+								</div>
+							) : null,
+						)}
+					</div>
+				</div>
 			)}
 
 			{/* URL input (shown when toggled) */}

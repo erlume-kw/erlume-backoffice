@@ -666,7 +666,9 @@ export default function ItemsPage() {
 		// The cover is always the first photo, positioned if an adjustment was made.
 		// R2 covers are baked on the backend here (one crop render); Cloudinary
 		// covers keep their on-the-fly crop URL.
-		const cover = imageUrls[0];
+		// Thumbnail baking uses the plain cover; the gallery's `#ox` detail-framing
+		// fragment stays on imageUrls but must not reach the thumbnail crop.
+		const cover = imageUrls[0]?.split("#")[0];
 		const mainImageUrl = await editingToStored(formThumbnailUrl, cover, bakeThumbnail);
 
 		const itemNameVal = String(formData.get("itemName") || "").trim();
@@ -1354,6 +1356,7 @@ export default function ItemsPage() {
 								multiple={true}
 								accept="image/jpeg,image/png,image/webp,image/gif,image/heic,image/heif"
 								label="Upload images"
+								cropAspect={0.66}
 							/>
 								{fieldErrorText("imageUrls")}
 						</div>
@@ -1364,9 +1367,9 @@ export default function ItemsPage() {
 									Drag the outlined photo to line it up with other items in the website grid. Zoom in if it has no room to move. The product page still shows the full photo.
 								</p>
 								<ThumbnailPositioner
-									key={formImageUrls[0]}
-									cover={formImageUrls[0]}
-									value={getThumbnailArea(formThumbnailUrl, formImageUrls[0]) ? formThumbnailUrl : ""}
+									key={formImageUrls[0].split("#")[0]}
+									cover={formImageUrls[0].split("#")[0]}
+									value={getThumbnailArea(formThumbnailUrl, formImageUrls[0].split("#")[0]) ? formThumbnailUrl : ""}
 									onChange={setFormThumbnailUrl}
 									neighbours={thumbnailNeighbours}
 								/>
